@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse, after } from 'next/server'
 import { db, safeWrite } from '@/lib/db'
 import { notifyStudents } from '@/lib/notify'
+import { notifyParentsOfNewContent } from '@/lib/parent-notify'
 /* (2026-و97) إشعار فوري لولي الأمر: واجب جديد نزل */
 import { notifyAssignmentPosted } from '@/lib/assignment-notify'
 import { isAdmin } from '@/lib/video-guard'
@@ -189,6 +190,8 @@ export async function POST(request: NextRequest) {
       try { var tp = JSON.parse(targetIds); if (Array.isArray(tp)) nIds = tp.filter(Boolean) } catch (e) {}
       /* (و45) await — الإشعار بيتكتب قبل الرد */
         try { await notifyStudents({ studentIds: nIds, grade: storeGrade(String(grade || '')), type: 'homework', title: '📚 واجب جديد: ' + String(title), body: 'دخل من تاب الواجبات وسلّمه قبل ميعاده' }) } catch (nE) {}
+        /* (2026-محتوى) إشعار ولي الأمر بالواجب الجديد — زي منصة مستر شريف */
+        try { await notifyParentsOfNewContent({ studentIds: nIds, grade: String(grade || ''), kind: 'homework', title: String(title), body: 'اتبعت واجب جديد — تابع مع ابني/بنتي من شاشة ولي الأمر' }) } catch (npE) {}
     } catch (nE) {}
 
     /* (2026-و97) إشعار فوري لولي الأمر: واجب جديد نزل على ابنه —

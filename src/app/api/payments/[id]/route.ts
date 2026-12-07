@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server'
+import { notifyStudent } from '@/lib/notify'
+import { notifyParentsOfPayment } from '@/lib/parent-notify'
 import { db } from '@/lib/db'
 /* (ز32 — الأمن الموحد) الموافقة على الدفعات = أدمن موثّق بس */
 import { requireAdmin } from '@/lib/security/session'
@@ -91,6 +93,19 @@ export async function PUT(
         })
       } catch (e) { /* silent */ }
     }
+
+    /* (2026-دفع) إشعار الطالب وولي الأمر بنتيجة مراجعة الدفع — على
+       الموبايل (جرس الإشعارات + Web Push). أي فشل صمت */
+    try {
+      const amount = String(payment.amount || '')
+      const method = String(payment.method || '')
+      if (status === 'approved') {
+        await notifyStudent(payment.studentId, 'payment', '✅ الدفع بتاعك اتقبل — ' + amount + ' جنيه', 'تم قبول دفعك بمبلغ ' + amount + ' جنيه' + (method ? ' عن طريق ' + method : '') + ' — المحتوى المدفوع بقى متاح لحسابك. تحيا المنصة 💪')
+      } else {
+        await notifyStudent(payment.studentId, 'payment', '❌ الدفع اترفض — ' + amount + ' جنيه', 'مراجعة الدفع بمبلغ ' + amount + ' جنيه اترفضت — كلم المستر لو حابب تراجع معاه.')
+      }
+      await notifyParentsOfPayment({ studentId: payment.studentId, approved: status === 'approved', amount: amount, method: method })
+    } catch (nE) {}
 
     return NextResponse.json({ payment: updated })
   } catch (error) {
