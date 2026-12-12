@@ -2,12 +2,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { gradeVariants, normalizeGrade } from '@/lib/grade-names'
+import { requireAdmin } from '@/lib/security/session'
 
 // Normalize grade names
 
 // GET /api/students/analytics?grade=X - Get all students in grade with aggregated analytics
 export async function GET(request: NextRequest) {
   try {
+    /* (وN8) تحليلات الصف فيها أسماء وأرقام الطلاب — للأدمن بس */
+    var deniedAn = await requireAdmin(request)
+    if (deniedAn) return deniedAn
+
     const { searchParams } = new URL(request.url)
     const grade = searchParams.get('grade')
 

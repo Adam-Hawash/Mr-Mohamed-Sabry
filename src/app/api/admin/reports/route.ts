@@ -24,6 +24,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { gradeVariants, normalizeGrade } from '@/lib/grade-names'
+import { requireAdmin } from '@/lib/security/session'
 
 /* توحيد أسماء الصفوف — نفس منطق /api/students/analytics بالظبط */
 
@@ -56,6 +57,9 @@ function examPassed(score: number, maxScore: number, passScore: number): boolean
 
 export async function GET(request: NextRequest) {
   try {
+    /* (وN8) تقارير الطلاب بالأسماء والدرجات — للأدمن بس */
+    var deniedRep = await requireAdmin(request)
+    if (deniedRep) return deniedRep
     const { searchParams } = new URL(request.url)
     const type = searchParams.get('type') || 'student'
 

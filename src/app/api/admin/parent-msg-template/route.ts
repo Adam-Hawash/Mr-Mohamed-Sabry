@@ -10,13 +10,18 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db, safeWrite } from '@/lib/db'
 import { DEFAULT_PARENT_TEMPLATE } from '@/lib/parent-message'
+import { requireAdmin } from '@/lib/security/session'
 
 export const dynamic = 'force-dynamic'
 
 var KEY = 'parent_msg_template'
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    /* (وN8) قالب رسايل أولياء الأمور — للأدمن بس */
+    var deniedPt = await requireAdmin(request)
+    if (deniedPt) return deniedPt
+
     var row = await db.siteConfig.findUnique({ where: { key: KEY } })
     return NextResponse.json({ ok: true, template: row && row.value ? row.value : null, fallback: DEFAULT_PARENT_TEMPLATE })
   } catch (e) {
@@ -26,6 +31,10 @@ export async function GET() {
 
 export async function POST(request: NextRequest) {
   try {
+    /* (وN8) حفظ القالب — للأدمن بس */
+    var deniedPtP = await requireAdmin(request)
+    if (deniedPtP) return deniedPtP
+
     var body = await request.json()
     var template = String((body && body.template) || '').trim()
     if (!template) {
