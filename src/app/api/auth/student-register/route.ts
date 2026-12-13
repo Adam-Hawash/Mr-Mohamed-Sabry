@@ -1,22 +1,16 @@
-import { NextRequest, NextResponse } from "next/server";
-/* (S-4a — توحيد الصفوف) المرجع الموحد */
-import { storeGrade } from '@/lib/grade-names'
+import { NextResponse } from "next/server";
+import { storeGrade } from "@/lib/grade-names";
 import { db } from "@/lib/db";
-/* (ز32 — الأمن الموحد) تحقق صارم بـ Zod + حد التسجيل */
 import { studentRegisterSchema, parseWith, readJson } from "@/lib/security/validate";
 import { enforceRate } from "@/lib/security/rate-limit";
-
 export const dynamic = "force-dynamic";
-
-export async function POST(req: NextRequest) {
+export async function POST(req) {
   try {
-    /* (ز32) حد التسجيل: 10/دقيقة لكل IP */
-    var rateLimited = enforceRate(req, "student-register-api", 10, 60_000);
+    var rateLimited = enforceRate(req, "student-register-api", 10, 6e4);
     if (rateLimited) return rateLimited;
-
-    var parsed = await readJson(req, 100_000);
+    var parsed = await readJson(req, 1e5);
     if (!parsed.ok) {
-      return NextResponse.json({ error: "طلب غير صالح" }, { status: 400 });
+      return NextResponse.json({ error: "\u0637\u0644\u0628 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D" }, { status: 400 });
     }
     var check = parseWith(studentRegisterSchema, parsed.data);
     if (!check.ok) return check.res;
@@ -27,38 +21,31 @@ export async function POST(req: NextRequest) {
     var grade = v.grade;
     var parentName = v.parentName;
     var parentPhone = v.parentPhone;
-
     const cleanPhone = String(phone).trim();
-
-    // التحقق هل رقم الهاتف مسجل مسبقاً
     const existing = await db.student.findUnique({
-      where: { phone: cleanPhone },
+      where: { phone: cleanPhone }
     });
-
     if (existing) {
       return NextResponse.json(
-        { error: "رقم الهاتف مسجل مسبقاً، يمكنك تسجيل الدخول مباشرة" },
+        { error: "\u0631\u0642\u0645 \u0627\u0644\u0647\u0627\u062A\u0641 \u0645\u0633\u062C\u0644 \u0645\u0633\u0628\u0642\u0627\u064B\u060C \u064A\u0645\u0643\u0646\u0643 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0645\u0628\u0627\u0634\u0631\u0629" },
         { status: 400 }
       );
     }
-
-    // إنشاء حساب الطالب بنجاح
     const student = await db.student.create({
       data: {
         name: String(name).trim(),
         phone: cleanPhone,
         password: String(password),
         /* (S-4a — توحيد الصفوف) الكتابة دايمًا بالاسم المعتمد الكامل */
-        grade: storeGrade(grade || "تالتة إعدادي"),
+        grade: storeGrade(grade || "\u062A\u0627\u0644\u062A\u0629 \u0625\u0639\u062F\u0627\u062F\u064A"),
         parentName: parentName ? String(parentName).trim() : "",
         parentPhone: parentPhone ? String(parentPhone).trim() : "",
         status: "active",
         isPaidAccess: false,
         loginCount: 1,
-        lastLogin: new Date(),
-      },
+        lastLogin: /* @__PURE__ */ new Date()
+      }
     });
-
     return NextResponse.json({
       success: true,
       student: {
@@ -67,12 +54,12 @@ export async function POST(req: NextRequest) {
         phone: student.phone,
         grade: student.grade,
         status: student.status,
-        isPaidAccess: student.isPaidAccess,
-      },
+        isPaidAccess: student.isPaidAccess
+      }
     });
-  } catch (error: any) {
+  } catch (error) {
     return NextResponse.json(
-      { error: error.message || "حدث خطأ أثناء إنشاء الحساب" },
+      { error: error.message || "\u062D\u062F\u062B \u062E\u0637\u0623 \u0623\u062B\u0646\u0627\u0621 \u0625\u0646\u0634\u0627\u0621 \u0627\u0644\u062D\u0633\u0627\u0628" },
       { status: 500 }
     );
   }

@@ -1,38 +1,17 @@
-/* ============================================================
-   (ر8) محوّل الاستيراد المحايد للمنصة — node-only imports
-   ------------------------------------------------------------
-   المشكلة: باكدجات زي @napi-rs/canvas و pdfjs-dist/legacy فيها
-   ملفات native (.node) — حزمة كلاود فلير (esbuild بتاع OpenNext)
-   بتحاول تحزّم الـ dynamic imports القابلة للتحليل فبتقع على
-   ملفات الـ .node وتبناء المنصة يفشل بـ «No loader is configured
-   for .node files».
-
-   الحل: استيراد **معتم** — eval('require') مش قابل للتحليل الثابت
-   فالباندلرز (turbopack/esbuild) مش بيدخلوا جوه الباكدج أصلًا:
-   - على Node (محليًا/فيرسل): بيقرا من node_modules عادي — كل حاجة شغالة زي ما هي.
-   - على كلاود فلير (workerd): بنرفض قبل أي require برسالة عربية واضحة.
-   ============================================================ */
-
-/* هل إحنا شغالين في Cloudflare Workers (workerd)؟
-   navigator.userAgent في workerd بيرجع 'Cloudflare-Workers' + بنقرا CLOUDFLARE=1
-   لو المستر حطها في متغيرات البيئة. */
-export function isCloudflareWorkers(): boolean {
+export function isCloudflareWorkers() {
   try {
-    if (typeof navigator !== 'undefined' && (navigator as any).userAgent === 'Cloudflare-Workers') return true
-    if (process.env.CLOUDFLARE === '1' || process.env.CLOUDFLARE === 'true') return true
-  } catch (e) { /* بيئة غريبة → مش كلاود فلير */ }
-  return false
+    if (typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers") return true;
+    if (process.env.CLOUDFLARE === "1" || process.env.CLOUDFLARE === "true") return true;
+  } catch (e) {
+  }
+  return false;
 }
-
-/* استيراد باكدج Node-only بأمان — متستخدمهاش للباكدجات العادية */
-export async function importNodeOnly(id: string): Promise<any> {
+export async function importNodeOnly(id) {
   if (isCloudflareWorkers()) {
     throw new Error(
-      'الميزة دي محتاجة Node.js كامل (ملفات native) فمش متاحة على كلاود فلير — ' +
-      'المنصة شغالة عادي وأدوات الاستخراج والقص الذكية بتشتغل من النسخة المستضافة على Node (فيرسل/أي سيرفر) أو محليًا. [' + id + ']'
-    )
+      "\u0627\u0644\u0645\u064A\u0632\u0629 \u062F\u064A \u0645\u062D\u062A\u0627\u062C\u0629 Node.js \u0643\u0627\u0645\u0644 (\u0645\u0644\u0641\u0627\u062A native) \u0641\u0645\u0634 \u0645\u062A\u0627\u062D\u0629 \u0639\u0644\u0649 \u0643\u0644\u0627\u0648\u062F \u0641\u0644\u064A\u0631 \u2014 \u0627\u0644\u0645\u0646\u0635\u0629 \u0634\u063A\u0627\u0644\u0629 \u0639\u0627\u062F\u064A \u0648\u0623\u062F\u0648\u0627\u062A \u0627\u0644\u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0648\u0627\u0644\u0642\u0635 \u0627\u0644\u0630\u0643\u064A\u0629 \u0628\u062A\u0634\u062A\u063A\u0644 \u0645\u0646 \u0627\u0644\u0646\u0633\u062E\u0629 \u0627\u0644\u0645\u0633\u062A\u0636\u0627\u0641\u0629 \u0639\u0644\u0649 Node (\u0641\u064A\u0631\u0633\u0644/\u0623\u064A \u0633\u064A\u0631\u0641\u0631) \u0623\u0648 \u0645\u062D\u0644\u064A\u064B\u0627. [" + id + "]"
+    );
   }
-  /* (ر8) eval('require') معتمة للباندلرز — دي جوهر الإصلاح */
-  var req = (0, eval)('require')
-  return req(id)
+  var req = (0, eval)("require");
+  return req(id);
 }

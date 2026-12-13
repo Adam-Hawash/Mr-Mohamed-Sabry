@@ -12,9 +12,8 @@
     "postinstall": "prisma generate"
   },
   "dependencies": {
-    "@napi-rs/canvas": "^1.0.9",
     "@libsql/client": "^0.8.1",
-    "picocolors": "^1.1.1",
+    "@napi-rs/canvas": "^1.0.9",
     "@prisma/adapter-libsql": "^6.19.3",
     "@prisma/client": "^6.19.3",
     "@radix-ui/react-alert-dialog": "^1.1.23",
@@ -35,6 +34,7 @@
     "@types/react": "^19.1.6",
     "@types/react-dom": "^19.1.6",
     "@vercel/blob": "^1.0.1",
+    "bcryptjs": "^3.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "framer-motion": "^12.6.3",
@@ -44,6 +44,7 @@
     "next": "16.4.6",
     "next-themes": "^0.4.6",
     "pdfjs-dist": "4.10.38",
+    "picocolors": "^1.1.1",
     "prisma": "^6.19.3",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",

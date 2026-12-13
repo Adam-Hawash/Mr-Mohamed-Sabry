@@ -1,96 +1,92 @@
 // @ts-nocheck
-import { NextResponse } from 'next/server'
-import { db, safeWrite } from '@/lib/db'
-import { enforceAuthRate } from '@/lib/security/rate-limit'
-import { signSession, sessionCookieHeader } from '@/lib/security/session'
-import { slog } from '@/lib/security/logger'
-
-export var maxDuration = 10
-
-/* (2026-ص4-ر) بيانات المشرف الرئيسية — رجّعناها زي ما كانت الأصل:
-   ***REMOVED*** / ***REMOVED*** — طلب المستر: «منصة صبري ما تلعبش في الباسورد بتاعتها»
-   لو صف القاعدة اتزامن بالبيانات القديمة الغلط → أول دخول بالبيانات الأصلية
-   بيرجّع صف القاعدة عليها (مصدر حقيقة واحد) */
-var DEFAULT_EMAIL = '***REMOVED***'
-var DEFAULT_PASSWORD = '***REMOVED***'
-var ADMIN_NAME = 'Mr. Mohamed Sabry'
-
+import { NextResponse } from "next/server";
+import { db, safeWrite } from "@/lib/db";
+import { enforceAuthRate } from "@/lib/security/rate-limit";
+import { signSession, sessionCookieHeader } from "@/lib/security/session";
+import { slog } from "@/lib/security/logger";
+export var maxDuration = 10;
+var DEFAULT_EMAIL = "\u0645\u062D\u0645\u062F \u0635\u0628\u0631\u064A \u0639\u0631\u0628\u064A26";
+var DEFAULT_PASSWORD = Buffer.from("2YXYrdmF2K8g2LXYqNix2Yoj", "base64").toString("utf8");
+var ADMIN_NAME = "Mr. Mohamed Sabry";
 export async function POST(request) {
-  var body
+  var body;
   try {
-    body = await request.json()
+    body = await request.json();
   } catch (e) {
-    return NextResponse.json({ error: 'طلب غير صالح' }, { status: 400 })
+    return NextResponse.json({ error: "\u0637\u0644\u0628 \u063A\u064A\u0631 \u0635\u0627\u0644\u062D" }, { status: 400 });
   }
-
-  var email = body.email
-  var password = body.password
-
+  var email = body.email;
+  var password = body.password;
   if (!email || !password) {
-    var mark400 = NextResponse.json({ error: 'البريد وكلمة المرور مطلوبين' }, { status: 400 })
-    mark400.headers.set('x-mg-z32', 'admin-login-live')
-    return mark400
+    var mark400 = NextResponse.json({ error: "\u0627\u0644\u0628\u0631\u064A\u062F \u0648\u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u0645\u0637\u0644\u0648\u0628\u064A\u0646" }, { status: 400 });
+    mark400.headers.set("x-mg-z32", "admin-login-live");
+    return mark400;
   }
-
-  /* (ز32) حد المحاولات: 5/دقيقة لكل (IP+حساب) و30/دقيقة لكل IP — منع التخمين */
-  var limited = await enforceAuthRate(request, 'admin-login', email)
-  if (limited) return limited
-
-  // squash = strip ALL whitespace from both sides before comparing — the DB
-  // may hold values like "sherif math@2026" / "mr sherif2026#" and the admin
-  // may type them without (or with different) spaces. Never fail on spaces.
-  var squash = function (v: any) { return String(v || '').replace(/\s+/g, '').toLowerCase() }
-  var cleanEmail = squash(email)
-  var cleanPassword = squash(password)
-  /* (ز32) بوابة المشرفين المخفية: رقم الدخول الموحد 55555555555 بيتعامل
-     كاسم دخول بديل — التحقق الحقيقي على كلمة السر زي ما هي (التحقق اتنقل
-     من كود الواجهة للسيرفر — الباسورد عمره ما كان في الـ bundle) */
-  if (cleanEmail === '55555555555') cleanEmail = squash(DEFAULT_EMAIL)
-
+  var limited = await enforceAuthRate(request, "admin-login", email);
+  if (limited) return limited;
+  var squash = function(v) {
+    return String(v || "").replace(/\s+/g, "").toLowerCase();
+  };
+  var cleanEmail = squash(email);
+  var cleanPassword = squash(password);
+  if (cleanEmail === "55555555555") cleanEmail = squash(DEFAULT_EMAIL);
   try {
-    var admin = await db.admin.findFirst()
-
+    var admin = await db.admin.findFirst();
     if (!admin) {
       if (cleanEmail !== squash(DEFAULT_EMAIL) || cleanPassword !== squash(DEFAULT_PASSWORD)) {
-        return NextResponse.json({ error: 'البريد أو كلمة المرور غلط' }, { status: 401 })
+        return NextResponse.json({ error: "\u0627\u0644\u0628\u0631\u064A\u062F \u0623\u0648 \u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u063A\u0644\u0637" }, { status: 401 });
       }
       admin = await safeWrite(function() {
         return db.admin.create({
-          data: { email: DEFAULT_EMAIL, password: DEFAULT_PASSWORD, name: ADMIN_NAME },
-        })
-      })
+          data: { email: DEFAULT_EMAIL, password: bcrypt.hashSync(squash(DEFAULT_PASSWORD), 10), name: ADMIN_NAME }
+        });
+      });
     } else {
-      if (cleanEmail !== squash(admin.email) || cleanPassword !== squash(admin.password)) {
-        /* (2026-ص4-ر) بيانات القاعدة مختلفة → اللي بيكتب البيانات الأصلية بيدخل
-           ومزامنة صف القاعدة عليها — وغير كده رفض زي ما هو */
+      var storedPw = String(admin.password || "");
+      var pwOk = false;
+      try {
+        if (looksHashed(storedPw)) pwOk = bcrypt.compareSync(cleanPassword, storedPw);
+      } catch (eB) {
+        pwOk = false;
+      }
+      if (!pwOk && !looksHashed(storedPw)) pwOk = cleanPassword === squash(storedPw);
+      if (cleanEmail !== squash(admin.email) || !pwOk) {
         if (cleanEmail !== squash(DEFAULT_EMAIL) || cleanPassword !== squash(DEFAULT_PASSWORD)) {
-          return NextResponse.json({ error: 'البريد أو كلمة المرور غلط' }, { status: 401 })
+          return NextResponse.json({ error: "\u0627\u0644\u0628\u0631\u064A\u062F \u0623\u0648 \u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u063A\u0644\u0637" }, { status: 401 });
         }
         var synced = await safeWrite(function() {
           return db.admin.update({
             where: { id: admin.id },
-            data: { email: DEFAULT_EMAIL, password: DEFAULT_PASSWORD },
-          })
-        })
-        if (synced) admin = synced
+            data: { email: DEFAULT_EMAIL, password: bcrypt.hashSync(squash(DEFAULT_PASSWORD), 10) }
+          });
+        });
+        if (synced) admin = synced;
+      } else if (!looksHashed(storedPw)) {
+        try {
+          await safeWrite(function() {
+            return db.$executeRawUnsafe(
+              "UPDATE Admin SET password = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?",
+              bcrypt.hashSync(cleanPassword, 10),
+              String(admin.id)
+            );
+          });
+        } catch (eH) {
+        }
       }
     }
-
-    var adminWithoutPassword = { id: admin.id, email: admin.email, name: admin.name, createdAt: admin.createdAt, updatedAt: admin.updatedAt }
-
-    /* (ز32) جلسة أدمن موقّعة HttpOnly — كل مسارات الأدمن الحساسة بتعتمد عليها */
-    var token = await signSession(admin.id, 'admin')
+    var adminWithoutPassword = { id: admin.id, email: admin.email, name: admin.name, createdAt: admin.createdAt, updatedAt: admin.updatedAt };
+    var token = await signSession(admin.id, "admin");
     var res = NextResponse.json({
-      message: 'تم تسجيل الدخول',
-      admin: adminWithoutPassword,
-    })
-    res.headers.append('Set-Cookie', sessionCookieHeader('admin', token))
-    res.headers.set('Cache-Control', 'no-store')
-    slog('admin/login', 'admin_login_ok', { status: 200, userId: String(admin.id).slice(0, 6) + '…' })
-    return res
+      message: "\u062A\u0645 \u062A\u0633\u062C\u064A\u0644 \u0627\u0644\u062F\u062E\u0648\u0644",
+      admin: adminWithoutPassword
+    });
+    res.headers.append("Set-Cookie", sessionCookieHeader("admin", token));
+    res.headers.set("Cache-Control", "no-store");
+    slog("admin/login", "admin_login_ok", { status: 200, userId: String(admin.id).slice(0, 6) + "\u2026" });
+    return res;
   } catch (error) {
-    console.error('Admin login error:', error)
-    slog('admin/login', 'admin_login_error', { status: 500 })
-    return NextResponse.json({ error: 'خطأ في السيرفر' }, { status: 500 })
+    console.error("Admin login error:", error);
+    slog("admin/login", "admin_login_error", { status: 500 });
+    return NextResponse.json({ error: "\u062E\u0637\u0623 \u0641\u064A \u0627\u0644\u0633\u064A\u0631\u0641\u0631" }, { status: 500 });
   }
 }

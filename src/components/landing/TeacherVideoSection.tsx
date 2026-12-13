@@ -1,29 +1,17 @@
-'use client'
-
-/* ============================================================
-   (ص119) الفيديو التعريفي عن المستر — زي منصة مستر أحمد شعبان بالظبط
-   ============================================================
-   SiteConfig: teacher_video_url — نفس منطق intro_video_url بالظبط:
-   فاضي → القسم مش بيظهر خالص من الـ DOM. مكانه قبل قسم المعرض
-   (GallerySection) في الصفحة الرئيسية — نفس مكان زيكولا.
-   ============================================================ */
-
-import { useAppStore } from '@/stores/app-store'
-import { introVideoKind } from '@/lib/intro-video'
-import { ConfigVideoPlayer } from '@/components/landing/ConfigVideoPlayer'
-import { GraduationCap } from 'lucide-react'
-
+"use client";
+import { useAppStore } from "@/stores/app-store";
+import { introVideoKind } from "@/lib/intro-video";
+import { ConfigVideoPlayer } from "@/components/landing/ConfigVideoPlayer";
+import { GraduationCap } from "lucide-react";
 export function TeacherVideoSection() {
-  let siteConfig = useAppStore(function (s) { return s.siteConfig })
-  let teacherName = String(siteConfig.hero_title_line2 || 'مستر محمد صبري').trim() || 'مستر محمد صبري'
-  let url = String(siteConfig.teacher_video_url || '').trim()
-
-  /* مفيش فيديو → مفيش سكشن أصلًا في الـ DOM (زي IntroVideoSection) */
-  const kind = introVideoKind(url)
-  if (kind === 'none') return null
-
-  return (
-    <section id="teacher-video" className="py-12 sm:py-20" aria-label="فيديو عن المستر">
+  let siteConfig = useAppStore(function(s) {
+    return s.siteConfig;
+  });
+  let teacherName = String(siteConfig.hero_title_line2 || "\u0645\u0633\u062A\u0631 \u0645\u062D\u0645\u062F \u0635\u0628\u0631\u064A").trim() || "\u0645\u0633\u062A\u0631 \u0645\u062D\u0645\u062F \u0635\u0628\u0631\u064A";
+  let url = String(siteConfig.teacher_video_url || "").trim();
+  const kind = introVideoKind(url);
+  if (kind === "none") return null;
+  return <section id="teacher-video" className="py-12 sm:py-20" aria-label="فيديو عن المستر">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         <div className="text-center mb-10">
           <span className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-primary/10 px-4 py-1.5 text-sm font-medium text-primary">
@@ -41,8 +29,6 @@ export function TeacherVideoSection() {
           </div>
         </div>
       </div>
-    </section>
-  )
+    </section>;
 }
-
-export default TeacherVideoSection
+export default TeacherVideoSection;

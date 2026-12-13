@@ -1,458 +1,324 @@
-// ============================================================
-// VIDEO GUARD — حماية الفيديوهات من سرقة اللينكات
-// ============================================================
-// القاعدة الذهبية: لينك اليوتيوب الخام أو مسار ملف الفيديو المرفوع
-// ممنوع يوصل لأي كلاينت غير متحقق من السيرفر.
-// - /api/videos بيرجع القوائم من غير url/filePath أبداً (إلا للأدمن)
-// - التشغيل بيتم عن طريق /api/video-play اللي بيتحقق من الصلاحية
-//   ويرجّع YouTube ID أو توكن قصير العمر للملف المرفوع
-// - ملفات الفيديو المرفوعة بتتخدم من /api/files/[id] بس بتوكن صالح
-// ============================================================
-import crypto from 'crypto'
-import { db } from '@/lib/db'
-
-// ثابت ومستقر — التوكنات قصيرة العمر (ساعتين) فالتغيير مش ضروري
-const TOKEN_SECRET = process.env.VIDEO_TOKEN_SECRET || 'vguard-9f2k-stable-2026'
-
-export interface VideoTokenPayload {
-  f: string // media id
-  s: string // requester id (studentId / adminId / 'anon')
-  exp: number // expiry ms
+import crypto from "crypto";
+import { db } from "@/lib/db";
+const TOKEN_SECRET = process.env.VIDEO_TOKEN_SECRET || "vguard-9f2k-stable-2026";
+export function signVideoToken(mediaId, requesterId, ttlSeconds = 60 * 60 * 2) {
+  const payload = { f: mediaId, s: requesterId, exp: Date.now() + ttlSeconds * 1e3 };
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sig = crypto.createHmac("sha256", TOKEN_SECRET).update(body).digest("base64url");
+  return body + "." + sig;
 }
-
-export function signVideoToken(mediaId: string, requesterId: string, ttlSeconds = 60 * 60 * 2): string {
-  const payload: VideoTokenPayload = { f: mediaId, s: requesterId, exp: Date.now() + ttlSeconds * 1000 }
-  const body = Buffer.from(JSON.stringify(payload)).toString('base64url')
-  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url')
-  return body + '.' + sig
-}
-
-export function verifyVideoToken(token: string | null | undefined, mediaId: string, requesterId: string): boolean {
-  if (!token) return false
-  const parts = String(token).split('.')
-  if (parts.length !== 2) return false
-  const [body, sig] = parts
-  const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(body).digest('base64url')
-  if (sig.length !== expected.length) return false
+export function verifyVideoToken(token, mediaId, requesterId) {
+  if (!token) return false;
+  const parts = String(token).split(".");
+  if (parts.length !== 2) return false;
+  const [body, sig] = parts;
+  const expected = crypto.createHmac("sha256", TOKEN_SECRET).update(body).digest("base64url");
+  if (sig.length !== expected.length) return false;
   try {
-    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return false
-    const payload = JSON.parse(Buffer.from(body, 'base64url').toString()) as VideoTokenPayload
-    return payload.f === mediaId && payload.s === requesterId && payload.exp > Date.now()
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return false;
+    const payload = JSON.parse(Buffer.from(body, "base64url").toString());
+    return payload.f === mediaId && payload.s === requesterId && payload.exp > Date.now();
   } catch {
-    return false
+    return false;
   }
 }
-
-export function getYouTubeId(url: string): string | null {
-  if (!url) return null
-  /* (و45) دعم كل الصيغ: watch?v= و youtu.be و shorts و live و embed و v/ */
-  const m = String(url).match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|v\/|shorts\/|live\/))([\w-]{11})/)
-  return m ? m[1] : null
+export function getYouTubeId(url) {
+  if (!url) return null;
+  const m = String(url).match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|v\/|shorts\/|live\/))([\w-]{11})/);
+  return m ? m[1] : null;
 }
-
-export function mediaIdFromPath(filePath: string): string {
-  const m = String(filePath || '').match(/\/api\/files\/([\w-]+)/)
-  return m ? m[1] : ''
+export function mediaIdFromPath(filePath) {
+  const m = String(filePath || "").match(/\/api\/files\/([\w-]+)/);
+  return m ? m[1] : "";
 }
-
-export async function isAdmin(adminId: string | null | undefined): Promise<boolean> {
-  if (!adminId) return false
+export async function isAdmin(adminId) {
+  if (!adminId) return false;
   try {
-    const a = await db.admin.findUnique({ where: { id: String(adminId) } })
-    return Boolean(a)
+    const a = await db.admin.findUnique({ where: { id: String(adminId) } });
+    return Boolean(a);
   } catch {
-    return false
+    return false;
   }
 }
-
-// ===== Self-heal لجدول تذاكر التشغيل =====
-// لو جدول PlayTicket ناقص في الداتابيز (حصل في الإنتاج بعد التحديث)
-// كل طلبات التشغيل كانت بتفشل — هنا بنعمله أوتوماتيك أول ما نحس بوجوده.
-// force=true بتتجاهل الكاش وبتعمل CREATE TABLE فعليًا — بتستخدم في
-// إعادة المحاولة بعد أي فشل (لو الجدول اتمسح والموقع شغال).
-var _ticketTableReady = false
-export async function ensurePlayTicketTable(force = false): Promise<void> {
-  if (_ticketTableReady && !force) return
+var _ticketTableReady = false;
+export async function ensurePlayTicketTable(force = false) {
+  if (_ticketTableReady && !force) return;
   try {
     await db.$executeRawUnsafe(
       'CREATE TABLE IF NOT EXISTS PlayTicket (id TEXT PRIMARY KEY, videoId TEXT NOT NULL, studentId TEXT DEFAULT "", createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, expiresAt DATETIME NOT NULL, consumed INTEGER NOT NULL DEFAULT 0)'
-    )
-    _ticketTableReady = true
+    );
+    _ticketTableReady = true;
   } catch (e) {
-    console.error('ensurePlayTicketTable error:', e)
+    console.error("ensurePlayTicketTable error:", e);
   }
 }
-
-/* ============================================================
- * (و45) ترميم دفاعي لجدول Video — درس و43 الموثق: الـ heal الرئيسي
- * (بصمة ensure-schema) مش مضمون يتشغّل على كل نشر، وأي عمود ناقص
- * في جدول Video بيبوّظ كل قراية/كتابة Prisma (لأن Prisma بيختار كل
- * الأعمدة) → «الفيديو ما بيتضفش» من غير سبب واضح. الدالة دي بتشتغل
- * قبل الكتابة في /api/videos: CREATE TABLE IF NOT EXISTS + ALTER
- * متسامح لكل عمود — مرة واحدة لكل instance، وفشلها ما يمنعش المحاولة.
- * ============================================================ */
-var _videoTableReady = false
-export async function ensureVideoTable(force = false): Promise<void> {
-  if (_videoTableReady && !force) return
+var _videoTableReady = false;
+export async function ensureVideoTable(force = false) {
+  if (_videoTableReady && !force) return;
   try {
     await db.$executeRawUnsafe(
       'CREATE TABLE IF NOT EXISTS Video (id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT DEFAULT "", filePath TEXT DEFAULT "", fileType TEXT DEFAULT "", thumbnail TEXT DEFAULT "", grade TEXT NOT NULL, price REAL DEFAULT 0, createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)'
-    )
+    );
     var cols = [
-      ['url', 'TEXT', "DEFAULT ''"],
-      ['filePath', 'TEXT', "DEFAULT ''"],
-      ['fileType', 'TEXT', "DEFAULT ''"],
-      ['thumbnail', 'TEXT', "DEFAULT ''"],
-      ['price', 'REAL', 'DEFAULT 0'],
+      ["url", "TEXT", "DEFAULT ''"],
+      ["filePath", "TEXT", "DEFAULT ''"],
+      ["fileType", "TEXT", "DEFAULT ''"],
+      ["thumbnail", "TEXT", "DEFAULT ''"],
+      ["price", "REAL", "DEFAULT 0"],
       // (2026-و106) الدرس متعدد الفيديوهات — ترميم ترميمي لنفس السبب
-      ['groupKey', 'TEXT', "DEFAULT ''"],
-      ['orderIndex', 'INTEGER', 'DEFAULT 0'],
+      ["groupKey", "TEXT", "DEFAULT ''"],
+      ["orderIndex", "INTEGER", "DEFAULT 0"],
       // (2026-د) مدة الفيديو بالثواني — بادج ⏱ على كروت الفيديوهات
-      ['durationSec', 'INTEGER', 'DEFAULT 0'],
+      ["durationSec", "INTEGER", "DEFAULT 0"],
       // (2026-ص) ترتيب الدروس اليدوي — المستر يرتب ب▲▼ من لوحة التحكم
-      ['sortIndex', 'INTEGER', 'DEFAULT 0'],
-    ]
+      ["sortIndex", "INTEGER", "DEFAULT 0"]
+    ];
     for (var i = 0; i < cols.length; i++) {
       try {
-        await db.$executeRawUnsafe('ALTER TABLE Video ADD COLUMN ' + cols[i][0] + ' ' + cols[i][1] + ' ' + cols[i][2])
+        await db.$executeRawUnsafe("ALTER TABLE Video ADD COLUMN " + cols[i][0] + " " + cols[i][1] + " " + cols[i][2]);
       } catch (eCol) {
-        /* duplicate column = تمام — أي خطأ تاني بيتتجاهل والمحاولة الجاية تقول */
       }
     }
-    _videoTableReady = true
+    _videoTableReady = true;
   } catch (e) {
-    console.error('ensureVideoTable error:', e)
+    console.error("ensureVideoTable error:", e);
   }
 }
-
-// (ملغاة 2026-و4) self-heal عمود nativeEmbed + extractEmbedSrc — ميزة
-// «إضافة فيديو من كود HTML» اتنست بطلب المستر نفسه (كانت بتجيب واجهة
-// يوتيوب ومفيش تحكم فعلي في الجودة). العمود القديم في داتابيز قديمة هيفضل
-// موجود بس مش بيتقري من أي كود.
-
-export async function getStudentAnyStatus(studentId: string | null | undefined) {
-  if (!studentId) return null
+export async function getStudentAnyStatus(studentId) {
+  if (!studentId) return null;
   try {
-    return await db.student.findUnique({ where: { id: String(studentId) } })
+    return await db.student.findUnique({ where: { id: String(studentId) } });
   } catch {
-    return null
+    return null;
   }
 }
-
-export async function getActiveStudent(studentId: string | null | undefined) {
-  const s = await getStudentAnyStatus(studentId)
-  // حالات القبول في المنصة: approved (مجاني) أو paid (اشتراك) — pending/rejected مرفوضين
-  return s && (s.status === 'approved' || s.status === 'paid' || s.status === 'active') ? s : null
+export async function getActiveStudent(studentId) {
+  const s = await getStudentAnyStatus(studentId);
+  return s && (s.status === "approved" || s.status === "paid" || s.status === "active") ? s : null;
 }
-
-export interface PlaybackResult {
-  ok: boolean
-  code: number
-  reason: string
-  video?: { id: string; title: string; url: string; filePath: string; price: number }
-}
-
-// قاعدة الوصول المركزية (على السيرفر):
-// - فيديو مجاني (price=0) → مفتوح (للانonymوس على صفحة الهبوط + للطلاب)
-// - فيديو بسعر → طالب مسجل مفعل + (دفعة معتمدة لهذا الفيديو أو صلاحية VideoAccess)
-export async function computePlayback(videoId: string, studentId: string | null | undefined): Promise<PlaybackResult> {
-  const video = await db.video.findUnique({ where: { id: videoId } })
-  if (!video) return { ok: false, code: 404, reason: 'الفيديو غير موجود' }
-  const isFree = !video.price || Number(video.price) <= 0
-  if (isFree) return { ok: true, code: 200, reason: 'free', video }
-  if (!studentId) return { ok: false, code: 401, reason: 'سجل الدخول الأول' }
-  const student = await getActiveStudent(studentId)
-  if (!student) return { ok: false, code: 401, reason: 'الحساب غير مفعل' }
+export async function computePlayback(videoId, studentId) {
+  const video = await db.video.findUnique({ where: { id: videoId } });
+  if (!video) return { ok: false, code: 404, reason: "\u0627\u0644\u0641\u064A\u062F\u064A\u0648 \u063A\u064A\u0631 \u0645\u0648\u062C\u0648\u062F" };
+  const isFree = !video.price || Number(video.price) <= 0;
+  if (isFree) return { ok: true, code: 200, reason: "free", video };
+  if (!studentId) return { ok: false, code: 401, reason: "\u0633\u062C\u0644 \u0627\u0644\u062F\u062E\u0648\u0644 \u0627\u0644\u0623\u0648\u0644" };
+  const student = await getActiveStudent(studentId);
+  if (!student) return { ok: false, code: 401, reason: "\u0627\u0644\u062D\u0633\u0627\u0628 \u063A\u064A\u0631 \u0645\u0641\u0639\u0644" };
   try {
     const access = await db.videoAccess.findUnique({
-      where: { videoId_studentId: { videoId, studentId } },
-    })
-    if (access) return { ok: true, code: 200, reason: 'granted', video }
+      where: { videoId_studentId: { videoId, studentId } }
+    });
+    if (access) return { ok: true, code: 200, reason: "granted", video };
     const payment = await db.payment.findFirst({
-      where: { studentId, videoId, status: 'approved' },
-    })
-    if (payment) return { ok: true, code: 200, reason: 'paid', video }
+      where: { studentId, videoId, status: "approved" }
+    });
+    if (payment) return { ok: true, code: 200, reason: "paid", video };
   } catch {
-    // جداول ناقصة — سياسة الـ auto-heal هتصلحها في /api/health
   }
-  return { ok: false, code: 402, reason: 'محتاج تسديد الفيديو ده الأول' }
+  return { ok: false, code: 402, reason: "\u0645\u062D\u062A\u0627\u062C \u062A\u0633\u062F\u064A\u062F \u0627\u0644\u0641\u064A\u062F\u064A\u0648 \u062F\u0647 \u0627\u0644\u0623\u0648\u0644" };
 }
-
-// ============================================================
-// التسلسل في المشاهدة (طلب المستر): الفيديو ميفتحش غير لما اللي قبله
-// يتشاف كامل — بس بقواعد تحمي الطلبة من الأقفال الكاذبة لما المستر
-// ينزل فيديو جديد في نص القايمة أو يعيد الترتيب:
-//   1) الترتيب هنا = نفس ترتيب العرض عند الطالب بالظبط: الترتيب اليدوي
-//      للمستر (sortIndex) أولًا، وبعدين ترتيب الأجزاء جوه الدرس
-//      (orderIndex)، وبعدين الأقدم — مفيش اختلاف ترتيب مع البوابة.
-//   2) اللي الطالب شافه أو بدأه قبل كده عمره ما يتقفل تاني — حتى لو
-//      نزل فيديو جديد قبله في الترتيب (ده اللي كان بيحصل قبل كده
-//      وفيديوهات متشافة بتتقفل لوحدها).
-//   3) الفيديو الجديد بيتفتح لوحده للطالب اللي كان خلص كل اللي قبله —
-//      «شاف كل الفيديوهات فاضل ده بس» ⇒ كله يتفتح.
-//   4) رسالة القفل عامة — «شوف الدرس اللي قبله» (2026-ص2: من غير أسماء
-//      دروس — احنا لعبنا في الترتيب فالاسم بيبوظ) — وده فيديو مفتوح
-//      مضمون (أول واحد مخلصش في السلسلة) — مفيش قفل دائري أبدًا.
-// نسبة «خلص»: 97%+ بتتحسب 100% (نفس تسنية /api/video-progress اللي
-// البوابة بتعرضها للطالب) — عشان السيرفر والبوابة يحكموا نفس الحكم.
-// الفيديوهات اللي مينفعش نتتبع نسبتها (لينك خارجي بس) بتتخطى عشان
-// التسلسل ميقلعش على فيديو مش قابل للقياس.
-//
-// (2026-ص2) تغييرات المستر:
-//   أ) الرسالة العامة بس — «شوف الدرس اللي قبله» من غير أسماء دروس
-//      (احنا لعبنا في الترتيب — الاسم ممكن يبقى في مكان تاني فبيبوظ)
-//   ب) سقف الحاجز: ممنوع الحاجز يرجع ورا أبعد فيديو الطالب بدأه —
-//      يعني الطالب عمره ما يترجع «يشوف الفيديوهات كلها من الأول» حتى
-//      لو الترتيب اتلعب فيه أو نسخ قديمة اتشالت
-//   ج) مفتاح عام من اللوحة (SiteConfig: video_sequence_lock) — '0' =
-//      التسلسل مطفي للكل بنفس الشكل (دروس/واجبات/امتحانات) — «كله موحد»
-// ============================================================
-export const SEQ_UNLOCK_RATIO = 0.97
-
-/* (2026-ص2) مفتاح قفل التسلسل الموحد — من إعدادات المنصة (لوحة التحكم).
-   غايب أو '1' = شغّال (السلوك الحالي) — '0' = مطفي للكل.
-   أي خطأ قراءة = شغّال (نفس السلوك المعروف) */
-export async function isSequenceLockEnabled(): Promise<boolean> {
+export const SEQ_UNLOCK_RATIO = 0.97;
+export async function isSequenceLockEnabled() {
   try {
-    const row = await db.siteConfig.findUnique({ where: { key: 'video_sequence_lock' } })
-    return String((row && row.value) || '1') !== '0'
+    const row = await db.siteConfig.findUnique({ where: { key: "video_sequence_lock" } });
+    return String(row && row.value || "1") !== "0";
   } catch (e) {
-    return true
+    return true;
   }
 }
-
-export async function checkSequentialUnlock(
-  videoId: string,
-  studentId: string | null | undefined
-): Promise<{ ok: boolean; code?: number; reason?: string }> {
-  // زائر/معاينة أدمن → التسلسل مبيطبقش عليهم
-  if (!studentId) return { ok: true }
-  // (2026-ص2) المفتاح الموحد من اللوحة — مطفي = مفيش أي قفل تسلسل لكل الطلبة
+export async function checkSequentialUnlock(videoId, studentId) {
+  if (!studentId) return { ok: true };
   try {
-    if (!(await isSequenceLockEnabled())) return { ok: true }
-  } catch (e) { /* شغّال افتراضيًا */ }
+    if (!await isSequenceLockEnabled()) return { ok: true };
+  } catch (e) {
+  }
   try {
-    const video = await db.video.findUnique({ where: { id: videoId } })
-    if (!video) return { ok: true }
-    // ترتيب العرض نفسه اللي الطالب شايفه في بوابته (زي orderedVideos بالحرف:
-    // الترتيب اليدوي للمستر أولاً ثم الأحدث فوق) + أعمدة الدروس المتعددة
+    const video = await db.video.findUnique({ where: { id: videoId } });
+    if (!video) return { ok: true };
     const gradeVideos = await db.video.findMany({
       where: { grade: video.grade },
-      orderBy: [{ sortIndex: 'asc' }, { createdAt: 'desc' }],
-      select: { id: true, title: true, url: true, filePath: true, fileType: true, price: true, groupKey: true, orderIndex: true },
-    })
-    var gkOf = function (v: any): string { return String((v && v.groupKey) || '') }
-    /* (2026-و67) فيديوهات المجموعات: الفيديو الموجّه لمجموعات والطالب مش منهم
-       (أو لسه موعده مجاه) **مش ظاهر عنده أصلاً** في قايمته — فممنوع يكون شرط
-       في التسلسل، وإلا هيقفل على الفيديو اللي بعده للأبد وهو أصلاً مش شايف
-       اللي قبله. نفس فلاتر /api/videos بالظبط (خطوة أمنية فقط هنا —
-       الفيديو المخفي مش هيتفتح من أي مسار تاني عشان computePlayback
-       والقايمن بتفلتره قبل كده). */
-    var plansByVideo: Record<string, { groupId: string; unlockAt: string | null }[]> = {}
-    var myGroup = ''
+      orderBy: [{ sortIndex: "asc" }, { createdAt: "desc" }],
+      select: { id: true, title: true, url: true, filePath: true, fileType: true, price: true, groupKey: true, orderIndex: true }
+    });
+    var gkOf = function(v) {
+      return String(v && v.groupKey || "");
+    };
+    var plansByVideo = {};
+    var myGroup = "";
     try {
-      var sgRows: any[] = await db.$queryRawUnsafe('SELECT groupId FROM Student WHERE id = ? LIMIT 1', studentId)
-      if (sgRows && sgRows.length > 0) myGroup = String(sgRows[0].groupId || '')
-    } catch (e) {}
+      var sgRows = await db.$queryRawUnsafe("SELECT groupId FROM Student WHERE id = ? LIMIT 1", studentId);
+      if (sgRows && sgRows.length > 0) myGroup = String(sgRows[0].groupId || "");
+    } catch (e) {
+    }
     try {
-      var schedRows: any[] = await db.$queryRawUnsafe('SELECT videoId, groupId, unlockAt FROM VideoGroupSchedule')
+      var schedRows = await db.$queryRawUnsafe("SELECT videoId, groupId, unlockAt FROM VideoGroupSchedule");
       for (var ri = 0; ri < (schedRows || []).length; ri++) {
-        var sRow = schedRows[ri]
-        var sVid = String(sRow.videoId || '')
-        if (!plansByVideo[sVid]) plansByVideo[sVid] = []
-        plansByVideo[sVid].push({ groupId: String(sRow.groupId || ''), unlockAt: sRow.unlockAt ? String(sRow.unlockAt) : null })
+        var sRow = schedRows[ri];
+        var sVid = String(sRow.videoId || "");
+        if (!plansByVideo[sVid]) plansByVideo[sVid] = [];
+        plansByVideo[sVid].push({ groupId: String(sRow.groupId || ""), unlockAt: sRow.unlockAt ? String(sRow.unlockAt) : null });
       }
-    } catch (e) { /* جدول ناقص — من غير جدولة مجموعات، السلسلة عادية */ }
-    var groupVisible = function (vid: string): boolean {
-      var plans = plansByVideo[vid]
-      if (!plans || plans.length === 0) return true // من غير جدولة مجموعات = للكل
-      if (!myGroup) return false
+    } catch (e) {
+    }
+    var groupVisible = function(vid) {
+      var plans = plansByVideo[vid];
+      if (!plans || plans.length === 0) return true;
+      if (!myGroup) return false;
       for (var pi = 0; pi < plans.length; pi++) {
-        if (plans[pi].groupId !== myGroup) continue
-        if (!plans[pi].unlockAt) return true // مجموعته من غير ميعاد → ظاهر فورًا
-        var t = new Date(plans[pi].unlockAt as string).getTime()
-        if (isNaN(t)) return true
-        return Date.now() >= t // جه الميعاد → ظاهر، لسه → مخفي
+        if (plans[pi].groupId !== myGroup) continue;
+        if (!plans[pi].unlockAt) return true;
+        var t = new Date(plans[pi].unlockAt).getTime();
+        if (isNaN(t)) return true;
+        return Date.now() >= t;
       }
-      return false // مجموعته مش مستهدفة في الفيديو ده
-    }
-    /* الجدولة القديمة (VideoSchedule): فيديو متخفي صراحةً من الطالب ده
-       (hiddenStudentIds) مش ظاهر عنده في قايمته — فممنوع يكون حلقة في السلسلة */
-    var hiddenBySchedule: Record<string, boolean> = {}
+      return false;
+    };
+    var hiddenBySchedule = {};
     try {
-      var vsRows: any[] = await db.$queryRawUnsafe('SELECT videoId, hiddenStudentIds FROM VideoSchedule')
+      var vsRows = await db.$queryRawUnsafe("SELECT videoId, hiddenStudentIds FROM VideoSchedule");
       for (var vi = 0; vi < (vsRows || []).length; vi++) {
-        var vRow = vsRows[vi]
-        var hiddenIds: string[] = []
-        try { hiddenIds = JSON.parse(String(vRow.hiddenStudentIds || '[]')) } catch (e) {}
-        if (hiddenIds.indexOf(String(studentId)) !== -1) hiddenBySchedule[String(vRow.videoId || '')] = true
+        var vRow = vsRows[vi];
+        var hiddenIds = [];
+        try {
+          hiddenIds = JSON.parse(String(vRow.hiddenStudentIds || "[]"));
+        } catch (e) {
+        }
+        if (hiddenIds.indexOf(String(studentId)) !== -1) hiddenBySchedule[String(vRow.videoId || "")] = true;
       }
-    } catch (e) { /* جدول ناقص — من غير جدولة قديمة */ }
-    /* (2026-ز13) إخفاء درس كامل (LessonHide): درس متخفي عن الطالب ده مش
-       ظاهر عنده في قايمته — فأجزاؤه كلها ممنوعة تكون حلقة في السلسلة */
-    var hiddenByLesson: Record<string, boolean> = {}
+    } catch (e) {
+    }
+    var hiddenByLesson = {};
     try {
-      var lhRows: any[] = await db.$queryRawUnsafe('SELECT groupKey, studentIds FROM LessonHide')
+      var lhRows = await db.$queryRawUnsafe("SELECT groupKey, studentIds FROM LessonHide");
       for (var li = 0; li < (lhRows || []).length; li++) {
-        var lRow = lhRows[li]
-        var lIds: string[] = []
-        try { lIds = JSON.parse(String(lRow.studentIds || '[]')) } catch (e) {}
-        if (lIds.indexOf(String(studentId)) !== -1) hiddenByLesson[String(lRow.groupKey || '')] = true
+        var lRow = lhRows[li];
+        var lIds = [];
+        try {
+          lIds = JSON.parse(String(lRow.studentIds || "[]"));
+        } catch (e) {
+        }
+        if (lIds.indexOf(String(studentId)) !== -1) hiddenByLesson[String(lRow.groupKey || "")] = true;
       }
-    } catch (e) { /* جدول ناقص — من غير إخفاء دروس */ }
-    var visibleToStudent = function (vid: string): boolean {
-      if (hiddenBySchedule[vid]) return false
-      return groupVisible(vid)
+    } catch (e) {
     }
-    // الفيديو الظاهر للطالب = مش مخفي بفيديو + مش جزء من درس متخفي + ظاهر بجدولة المجموعات
-    var visibleVideo = function (v: any): boolean {
-      if (!visibleToStudent(v.id)) return false
-      var k = gkOf(v)
-      if (k && hiddenByLesson[k]) return false
-      return true
+    var visibleToStudent = function(vid) {
+      if (hiddenBySchedule[vid]) return false;
+      return groupVisible(vid);
+    };
+    var visibleVideo = function(v) {
+      if (!visibleToStudent(v.id)) return false;
+      var k = gkOf(v);
+      if (k && hiddenByLesson[k]) return false;
+      return true;
+    };
+    var targetRow = null;
+    for (var ti = 0; ti < gradeVideos.length; ti++) {
+      if (gradeVideos[ti].id === videoId) {
+        targetRow = gradeVideos[ti];
+        break;
+      }
     }
-    /* الهدف نفسه متخفي صراحةً عن الطالب؟ القايمة بتشيله عنده خالص —
-       أي محاولة تشغيل مباشرة (تاب قديم مثلًا) ترفض برسالة واضحة */
-    var targetRow: any = null
-    for (var ti = 0; ti < gradeVideos.length; ti++) { if (gradeVideos[ti].id === videoId) { targetRow = gradeVideos[ti]; break } }
     if (targetRow) {
       if (hiddenBySchedule[videoId]) {
-        return { ok: false, code: 403, reason: 'الفيديو ده مش متاح ليك حالياً — اتحذف من قايمتك' }
+        return { ok: false, code: 403, reason: "\u0627\u0644\u0641\u064A\u062F\u064A\u0648 \u062F\u0647 \u0645\u0634 \u0645\u062A\u0627\u062D \u0644\u064A\u0643 \u062D\u0627\u0644\u064A\u0627\u064B \u2014 \u0627\u062A\u062D\u0630\u0641 \u0645\u0646 \u0642\u0627\u064A\u0645\u062A\u0643" };
       }
-      var tgk = gkOf(targetRow)
+      var tgk = gkOf(targetRow);
       if (tgk && hiddenByLesson[tgk]) {
-        return { ok: false, code: 403, reason: 'الدرس ده مش متاح ليك حالياً — اتحذف من قايمتك' }
+        return { ok: false, code: 403, reason: "\u0627\u0644\u062F\u0631\u0633 \u062F\u0647 \u0645\u0634 \u0645\u062A\u0627\u062D \u0644\u064A\u0643 \u062D\u0627\u0644\u064A\u0627\u064B \u2014 \u0627\u062A\u062D\u0630\u0641 \u0645\u0646 \u0642\u0627\u064A\u0645\u062A\u0643" };
       }
     }
-    // كل نسب مشاهدة الطالب في طلبة واحدة (بدل استعلام لكل فيديو)
-    var ratioOf: Record<string, number> = {}
+    var ratioOf = {};
     try {
       var progRows = await db.videoProgress.findMany({
         where: { studentId: String(studentId) },
-        select: { videoId: true, watchedSeconds: true, totalSeconds: true },
-      })
+        select: { videoId: true, watchedSeconds: true, totalSeconds: true }
+      });
       for (var pIdx = 0; pIdx < progRows.length; pIdx++) {
-        var pRow = progRows[pIdx]
-        ratioOf[pRow.videoId] = pRow.totalSeconds > 0 ? pRow.watchedSeconds / pRow.totalSeconds : 0
+        var pRow = progRows[pIdx];
+        ratioOf[pRow.videoId] = pRow.totalSeconds > 0 ? pRow.watchedSeconds / pRow.totalSeconds : 0;
       }
-    } catch (e) { /* جدول ناحص — مفيش نسب مسجلة، السلسلة هتطلب المشاهدة عادي */ }
-    /* نفس سلسلة البوابة بالحرف (seqInfoMap): الدروس المتعددة مجمعة زي
-       lessons — الجروب على مكان أول جزء ظاهر والأجزاء بينهم بـ orderIndex،
-       والمخفي عن الطالب (فيديو/درس/جدولة مجموعات) مش بيدخل السلسلة أصلًا
-       — فأول فيديو شايفه الطالب = أول فيديو في السلسلة ومفتوح دايمًا */
-    var byKey: Record<string, any[]> = {}
-    for (var bi = 0; bi < gradeVideos.length; bi++) {
-      var bv: any = gradeVideos[bi]
-      if (!visibleVideo(bv)) continue
-      var bk = gkOf(bv)
-      if (!bk) continue
-      ;(byKey[bk] = byKey[bk] || []).push(bv)
+    } catch (e) {
     }
-    var chain: { id: string; title: string }[] = []
-    var groupInserted: Record<string, boolean> = {}
+    var byKey = {};
+    for (var bi = 0; bi < gradeVideos.length; bi++) {
+      var bv = gradeVideos[bi];
+      if (!visibleVideo(bv)) continue;
+      var bk = gkOf(bv);
+      if (!bk) continue;
+      (byKey[bk] = byKey[bk] || []).push(bv);
+    }
+    var chain = [];
+    var groupInserted = {};
     for (var ci2 = 0; ci2 < gradeVideos.length; ci2++) {
-      var cv: any = gradeVideos[ci2]
-      if (!visibleVideo(cv)) continue
-      var ck = gkOf(cv)
-      var parts: any[]
+      var cv = gradeVideos[ci2];
+      if (!visibleVideo(cv)) continue;
+      var ck = gkOf(cv);
+      var parts;
       if (!ck) {
-        parts = [cv]
+        parts = [cv];
       } else {
-        if (groupInserted[ck]) continue
-        groupInserted[ck] = true
-        parts = (byKey[ck] || []).slice().sort(function (a: any, b: any) {
-          return (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0)
-        })
+        if (groupInserted[ck]) continue;
+        groupInserted[ck] = true;
+        parts = (byKey[ck] || []).slice().sort(function(a, b) {
+          return (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0);
+        });
       }
       for (var pi2 = 0; pi2 < parts.length; pi2++) {
-        var pv: any = parts[pi2]
-        var pYt = Boolean(getYouTubeId(pv.url || ''))
-        var pFile = Boolean(pv.filePath || pv.fileType)
-        if (!pYt && !pFile) continue // لينك خارجي — مش قابل للتتبع، نتخطاه
-        /* (ز22) المُسعّر من غير وصول = اختياري صامت — مش بيدخل السلسلة أصلاً */
+        var pv = parts[pi2];
+        var pYt = Boolean(getYouTubeId(pv.url || ""));
+        var pFile = Boolean(pv.filePath || pv.fileType);
+        if (!pYt && !pFile) continue;
         if (pv.price && Number(pv.price) > 0) {
           var acc = await db.videoAccess.findUnique({
-            where: { videoId_studentId: { videoId: pv.id, studentId: String(studentId) } },
-          }).catch(() => null)
+            where: { videoId_studentId: { videoId: pv.id, studentId: String(studentId) } }
+          }).catch(() => null);
           if (!acc) {
             var pay = await db.payment.findFirst({
-              where: { studentId: String(studentId), videoId: pv.id, status: 'approved' },
-            }).catch(() => null)
-            if (!pay) continue
+              where: { studentId: String(studentId), videoId: pv.id, status: "approved" }
+            }).catch(() => null);
+            if (!pay) continue;
           }
         }
-        chain.push({ id: pv.id, title: pv.title || '' })
+        chain.push({ id: pv.id, title: pv.title || "" });
       }
     }
-    const idx = chain.findIndex((v) => v.id === videoId)
-    // الهدف مش في سلسلة الطالب (لينك خارجي/اختياري صامت/مش ظاهر له) — الوصول بيتحكم فيه computePlayback
-    if (idx < 0) return { ok: true }
-    /* القاعدة الأهم: اللي الطالب شافه أو بدأه قبل كده عمره ما يتقفل تاني.
-       بدأ مشاهدة الفيديو ده (أي نسبة > 0) ⇒ يكمّل عادي حتى لو المستر نزل
-       فيديو جديد قبله في الترتيب — دي الحماية من «فيديوهات متشافة اتقفلت». */
-    if ((ratioOf[videoId] || 0) > 0) return { ok: true }
-    /* (2026-ص2) سقف الحاجز: أبعد فيديو الطالب بدأه —
-       ممنوع أي حاجز يرجع قبل منه. ده اللي بيمنع «لازم تشوف الفيديوهات
-       كلها من الأول» لو الترتيب اتغير أو فيديوهات قديمة اتمسحت/اتعاد رفعها */
-    var frontierIdx = -1
+    const idx = chain.findIndex((v) => v.id === videoId);
+    if (idx < 0) return { ok: true };
+    if ((ratioOf[videoId] || 0) > 0) return { ok: true };
+    var frontierIdx = -1;
     for (var fi = 0; fi < chain.length; fi++) {
-      if ((ratioOf[chain[fi].id] || 0) > 0) frontierIdx = fi
+      if ((ratioOf[chain[fi].id] || 0) > 0) frontierIdx = fi;
     }
-    // ندوّر على **أول** فيديو قبله لسه مخلصش (ده «الحاجز» — ومفتوح مضمون
-    // لأن كل اللي قبله في السلسلة مخلص، فمفيش قفل دائري ولا رسالة كاذبة)
-    var blockerFound = false
+    var blockerFound = false;
     for (let i = 0; i < idx; i++) {
-      if (i <= frontierIdx) continue // (2026-ص2) قبل حد الطالب — عمره ما يترجع له
+      if (i <= frontierIdx) continue;
       if ((ratioOf[chain[i].id] || 0) < SEQ_UNLOCK_RATIO) {
-        blockerFound = true
-        break
+        blockerFound = true;
+        break;
       }
     }
-    // كله اللي قبله مخلص → الفيديو ده مفتوح (ومنهم فيديو جديد نزل في نص القايمة:
-    // الطالب اللي كان خلص كل اللي قبله بيشوفه فورًا من غير ما يعيد أي حاجة)
-    if (!blockerFound) return { ok: true }
+    if (!blockerFound) return { ok: true };
     return {
       ok: false,
       code: 423,
       // (2026-ص2) رسالة عامة من غير أسماء دروس — طلب المستر
-      reason: 'الفيديو ده هيتفتح أول ما تشوف الدرس اللي قبله كامل (100%) — الدرس اللي قبله مفتوح عندك دلوقتي، كمّله الأول',
-    }
+      reason: "\u0627\u0644\u0641\u064A\u062F\u064A\u0648 \u062F\u0647 \u0647\u064A\u062A\u0641\u062A\u062D \u0623\u0648\u0644 \u0645\u0627 \u062A\u0634\u0648\u0641 \u0627\u0644\u062F\u0631\u0633 \u0627\u0644\u0644\u064A \u0642\u0628\u0644\u0647 \u0643\u0627\u0645\u0644 (100%) \u2014 \u0627\u0644\u062F\u0631\u0633 \u0627\u0644\u0644\u064A \u0642\u0628\u0644\u0647 \u0645\u0641\u062A\u0648\u062D \u0639\u0646\u062F\u0643 \u062F\u0644\u0648\u0642\u062A\u064A\u060C \u0643\u0645\u0651\u0644\u0647 \u0627\u0644\u0623\u0648\u0644"
+    };
   } catch (e) {
-    // أي خطأ داخلي → ممنوع نمنع طالب بريء من المشاهدة بسبب عطل تقني
-    return { ok: true }
+    return { ok: true };
   }
 }
-
-// الصورة المصغرة من غير ما نكشف لينك اليوتيوب:
-// لو محفوظة نرجعها زي ما هي (صور عامة)، لو يوتيوب نبعت عبر بروكسي
-// /api/video-thumb/[id] اللي بيجيب الصورة من يوتيوب على السيرفر
-// فالكلاينك مش شايف الـ ID في مصدر الصفحة.
-export function safeThumb(video: { thumbnail?: string; url?: string; id: string }): string {
-  if (video.thumbnail) return video.thumbnail
-  if (getYouTubeId(video.url || '')) return '/api/video-thumb/' + video.id
-  return ''
+export function safeThumb(video) {
+  if (video.thumbnail) return video.thumbnail;
+  if (getYouTubeId(video.url || "")) return "/api/video-thumb/" + video.id;
+  return "";
 }
-
-// ============================================================
-// حارس الفيديو — (ر15 — طلب المستر الحرفي)
-// ============================================================
-// «انا عاوز اي حد يفتح في الفيديو سواء من التلات نقط أو الفيديو يفتح
-//  ذات نفسه — يلاقي اشعار بعد تنازلي 10 ثواني — لو ما قفلهوش
-//  هحاول اجيب لينك الفيديو — حسابه هيترفض من المنصة تماما»
-//
-// ملاحظة معمارية (ر15): الملف ده سيرفري أصلًا (توكنات/تشغيل الفيديو)
-// — ممنوع مكونات الكلاينت تستورده مباشرة عشان crypto/db ما تدخلش في
-// باندل المتصفح. الكلاينت بيستورد التوين الآمن من '@/lib/video-guard-client'
-// (بنفس اسم الإشارة بالحرف) — والـ VideoCountdownGuard اللي مركب في
-// layout.tsx بيسمع الإشارة دي ويشغّل العد التنازلي على المنصة كلها.
-// ============================================================
-
-export var VIDEO_OPENED_EVENT = 'mg_video_opened'
-
+export var VIDEO_OPENED_EVENT = "mg_video_opened";
 export function notifyVideoOpened() {
   try {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent(VIDEO_OPENED_EVENT))
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(VIDEO_OPENED_EVENT));
     }
-  } catch (e) {}
+  } catch (e) {
+  }
 }

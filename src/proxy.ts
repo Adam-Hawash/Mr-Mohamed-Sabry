@@ -1,37 +1,50 @@
-// ============================================================
-// (ر13) proxy.ts — middleware بتاع Next.js 16 (الاسم الجديد بدل middleware.ts)
-// ============================================================
-// نفس علاج منصة مستر أحمد شعبان (ر14 + ر24): فتح الدومين بـ http:// مباشرة
-// بيخلي المتصفح يعرض شعار «Not secure» وقت التحميل — أي طلب http بيتحول
-// 308 (permanent — بيحافظ على الميثود) إلى https — Cloudflare بيبعت
-// x-forwarded-proto في كل طلب فبنشوفه هنا.
-// + HSTS: المتصفح بيتعلم من أول زيارة https وبيعمل ترقية داخلية فورية
-// لأي طلب http بعدها — فشعار «Not secure» بيختفي نهائيًا بعد أول دخول سليم.
-// ============================================================
-import { NextResponse } from 'next/server'
-import type { NextRequest } from 'next/server'
-
-var HSTS = 'max-age=31536000'
-
-export function proxy(request: NextRequest) {
-  var proto = String(request.headers.get('x-forwarded-proto') || '')
-  /* x-forwarded-proto ممكن يجي «http,http» ورا سلسلة بروكسيات — نتحقق
-     إنه http من غير https في أي حتة */
-  if (proto && proto.indexOf('https') === -1 && proto.indexOf('http') !== -1) {
-    var url = request.nextUrl.clone()
-    url.protocol = 'https:'
-    var redirect = NextResponse.redirect(url, 308)
-    redirect.headers.set('Strict-Transport-Security', HSTS)
-    return redirect
+import { NextResponse } from "next/server";
+var HSTS = "max-age=31536000";
+var ADMIN_COOKIE = "mg_sess_admin";
+function hasAdmin(request) {
+  try {
+    return !!request.cookies.get(ADMIN_COOKIE)?.value;
+  } catch (e) {
+    return false;
   }
-  var response = NextResponse.next()
-  /* HSTS على كل رد https — بعد أول زيارة المتصفح بيرقي http لوحده بلا وميض «Not secure» */
-  response.headers.set('Strict-Transport-Security', HSTS)
-  return response
 }
-
+function forbidden() {
+  return NextResponse.json({ error: "forbidden" }, { status: 403 });
+}
+export function proxy(request) {
+  var proto = String(request.headers.get("x-forwarded-proto") || "");
+  var p = String(request.nextUrl.pathname || "");
+  var m = String(request.method || "GET");
+  var admin = hasAdmin(request);
+  if (!admin) {
+    if (p === "/api/users" || p.indexOf("/api/users/") === 0) return forbidden();
+    if ((p === "/api/admin" || p.indexOf("/api/admin/") === 0) && p !== "/api/admin/login") return forbidden();
+    if (p === "/api/students" && (m === "GET" || m === "HEAD") && !request.nextUrl.searchParams.has("phone")) return forbidden();
+    if (p === "/api/students/analytics") return forbidden();
+    if (p.indexOf("/api/students/") === 0 && p !== "/api/students/track-login") return forbidden();
+    if (p === "/api/video-progress/admin") return forbidden();
+    if (p === "/api/video-access/grant") return forbidden();
+    if (p === "/api/stats") return forbidden();
+    if ((p === "/api/config" || p.indexOf("/api/site-config") === 0) && m !== "GET" && m !== "HEAD") return forbidden();
+  }
+  if (p === "/api" || p.indexOf("/api/") === 0) {
+    var apiRes = NextResponse.next();
+    apiRes.headers.set("Cache-Control", "no-store");
+    apiRes.headers.set("X-Content-Type-Options", "nosniff");
+    apiRes.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+    return apiRes;
+  }
+  if (proto && proto.indexOf("https") === -1 && proto.indexOf("http") !== -1) {
+    var url = request.nextUrl.clone();
+    url.protocol = "https:";
+    var redirect = NextResponse.redirect(url, 308);
+    redirect.headers.set("Strict-Transport-Security", HSTS);
+    return redirect;
+  }
+  var response = NextResponse.next();
+  response.headers.set("Strict-Transport-Security", HSTS);
+  return response;
+}
 export var config = {
-  /* الصفحات بس — الـ APIs والملفات الثابتة متتلمسش (بروتوكولها بيمشي
-     مع بروتوكول الصفحة نفسها) */
-  matcher: ['/((?!api|_next/static|_next/image|favicon.ico|sw.js|images|files|icons|manifest).*)'],
-}
+  matcher: ["/api/:path*", "/((?!api|_next/static|_next/image|favicon.ico|sw.js|images|files|icons|manifest).*)"]
+};

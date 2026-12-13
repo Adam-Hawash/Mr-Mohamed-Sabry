@@ -1,80 +1,67 @@
 // @ts-nocheck
-// GET /api/homework/result/[id] - Poll a homework result while the AI grades
-// writing questions in the background.
-// Returns the stored writingResults verdicts (single source of truth) so the
-// student's UI updates live without re-running any AI call.
-
-import { NextResponse, after } from 'next/server'
-import { db } from '@/lib/db'
-import { finishPendingForHomeworkResult, verdictNeedsWork } from '@/lib/finish-pending'
-/* (ز32 — الأمن الموحد) نتيجة الواجب لصاحبها أو للأدمن بس */
-import { hasAdminSession, hasStudentSession } from '@/lib/security/session'
-
-export const runtime = 'nodejs'
-export const maxDuration = 300
-
+import { NextResponse, after } from "next/server";
+import { db } from "@/lib/db";
+import { finishPendingForHomeworkResult, verdictNeedsWork } from "@/lib/finish-pending";
+import { hasAdminSession, hasStudentSession } from "@/lib/security/session";
+export const runtime = "nodejs";
+export const maxDuration = 300;
 export async function GET(request, ctx) {
   try {
-    var params = ctx && ctx.params ? (ctx.params.then ? await ctx.params : ctx.params) : {}
-    var resultId = params.id
+    var params = ctx && ctx.params ? ctx.params.then ? await ctx.params : ctx.params : {};
+    var resultId = params.id;
     if (!resultId) {
-      return NextResponse.json({ ok: false, error: 'missing id' }, { status: 400 })
+      return NextResponse.json({ ok: false, error: "missing id" }, { status: 400 });
     }
-
-    var rows: any = []
+    var rows = [];
     try {
       rows = await db.$queryRawUnsafe(
-        'SELECT id, homeworkId, studentId, score, maxScore, writingResults, submittedAt FROM HomeworkResult WHERE id = ? LIMIT 1',
+        "SELECT id, homeworkId, studentId, score, maxScore, writingResults, submittedAt FROM HomeworkResult WHERE id = ? LIMIT 1",
         resultId
-      ) || []
+      ) || [];
     } catch (e) {
-      // older schema without writingResults column
       try {
         rows = await db.$queryRawUnsafe(
-          'SELECT id, homeworkId, studentId, score, maxScore, submittedAt FROM HomeworkResult WHERE id = ? LIMIT 1',
+          "SELECT id, homeworkId, studentId, score, maxScore, submittedAt FROM HomeworkResult WHERE id = ? LIMIT 1",
           resultId
-        ) || []
+        ) || [];
       } catch (e2) {
-        rows = []
+        rows = [];
       }
     }
-    /* (ز32 — الأمن الموحد) النتيجة لصاحبها (طالب) أو لأي أدمن موثّق — مينفش تصفّح نتايج الناس بالـ id */
     if (rows && rows.length) {
-      var owner = String(rows[0].studentId || '')
-      var ownOk = owner ? await hasStudentSession(request, owner) : false
-      var admOk = ownOk ? false : await hasAdminSession(request)
+      var owner = String(rows[0].studentId || "");
+      var ownOk = owner ? await hasStudentSession(request, owner) : false;
+      var admOk = ownOk ? false : await hasAdminSession(request);
       if (!ownOk && !admOk) {
-        return NextResponse.json({ ok: false, error: 'انتهت الجلسة — سجّل دخولك من جديد', code: 'session' }, { status: 401 })
+        return NextResponse.json({ ok: false, error: "\u0627\u0646\u062A\u0647\u062A \u0627\u0644\u062C\u0644\u0633\u0629 \u2014 \u0633\u062C\u0651\u0644 \u062F\u062E\u0648\u0644\u0643 \u0645\u0646 \u062C\u062F\u064A\u062F", code: "session" }, { status: 401 });
       }
     }
-
     if (!rows || rows.length === 0) {
-      return NextResponse.json({ ok: false, error: 'not found' }, { status: 404 })
+      return NextResponse.json({ ok: false, error: "not found" }, { status: 404 });
     }
-
-    var row = rows[0]
-    var writingAnswers: any[] = []
+    var row = rows[0];
+    var writingAnswers = [];
     try {
       if (row.writingResults) {
-        var parsed = typeof row.writingResults === 'string' ? JSON.parse(row.writingResults) : row.writingResults
-        if (Array.isArray(parsed)) writingAnswers = parsed
+        var parsed = typeof row.writingResults === "string" ? JSON.parse(row.writingResults) : row.writingResults;
+        if (Array.isArray(parsed)) writingAnswers = parsed;
       }
-    } catch (e) {}
-
-    // (و60) فحص أوسع: أي حكم ناقص (pending/من غير درجة/صورة من غير ملاحظة AI)
-    // يعتبر ناقص تصحيح — مش بس status === 'pending' بالظبط
-    var gradingDone = writingAnswers.every(function(w) { return !verdictNeedsWork(w) })
-
-    // self-heal (و60): نتايج ناقصة التصحيح ← مكمّل التصحيح في الخلفية بعد الرد —
-    // بيكمل **الأسئلة الناقصة بس** وبحفظ بعد كل سؤال، فالقطع مبيضيعش تقدم
+    } catch (e) {
+    }
+    var gradingDone = writingAnswers.every(function(w) {
+      return !verdictNeedsWork(w);
+    });
     if (!gradingDone) {
       try {
         after(async function() {
-          try { await finishPendingForHomeworkResult(resultId) } catch (e) {}
-        })
-      } catch (e) {}
+          try {
+            await finishPendingForHomeworkResult(resultId);
+          } catch (e) {
+          }
+        });
+      } catch (e) {
+      }
     }
-
     return NextResponse.json({
       ok: true,
       result: {
@@ -83,14 +70,14 @@ export async function GET(request, ctx) {
         score: row.score,
         maxScore: row.maxScore,
         submittedAt: row.submittedAt,
-        gradingDone: gradingDone,
-        writingAnswers: writingAnswers,
+        gradingDone,
+        writingAnswers,
         writingGraded: gradingDone,
-        hasWritingQuestions: writingAnswers.length > 0,
-      },
-    })
+        hasWritingQuestions: writingAnswers.length > 0
+      }
+    });
   } catch (error) {
-    console.error('Homework result poll error:', error)
-    return NextResponse.json({ ok: false, error: 'error' }, { status: 500 })
+    console.error("Homework result poll error:", error);
+    return NextResponse.json({ ok: false, error: "error" }, { status: 500 });
   }
 }
