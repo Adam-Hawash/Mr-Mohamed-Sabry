@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { hasAdminSession } from "@/lib/security/session";
 export const runtime = "nodejs";
 var strikeLog = {};
 var auditTableChecked = false;
@@ -67,6 +68,11 @@ function rateLimited(ip) {
 }
 export async function POST(request) {
   try {
+    /* جلسة أدمن موقعة = جهاز المستر — ما بيتسجل عليه أي بلاغ ولا حظر:
+       العدّاد بيظهر له زي الكل بس المخالفة مسامحة داخل الجلسة */
+    try {
+      if (await hasAdminSession(request)) return NextResponse.json({ ok: true, admin: true });
+    } catch (eAdm) {}
     await ensureAuditLog();
     var ip = clientIp(request);
     if (rateLimited(ip)) {
