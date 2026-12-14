@@ -9,17 +9,31 @@ function looksHashed(s) {
 function squash(v) {
   return String(v || "").replace(/\s+/g, "").toLowerCase();
 }
-var DEFAULT_EMAIL = "\u0645\u062D\u0645\u062F \u0635\u0628\u0631\u064A \u0639\u0631\u0628\u064A26";
-var DEFAULT_PASSWORD = Buffer.from("2YXYrdmF2K8g2LXYqNix2Yoj", "base64").toString("utf8");
+/* (وN15) مفيش أي بيانات أدمن في الكود — الحساب بيتعمل من البيئة بس عند أول دخول */
 var DEFAULT_NAME = "Mr. Mohamed Sabry";
+function envAdminEmail() {
+  return String(process.env.ADMIN_EMAIL || "").trim();
+}
+function envAdminPassword() {
+  return String(process.env.ADMIN_PASSWORD || "");
+}
 export async function GET(request) {
   try {
     var stDenied = await requireAdmin(request);
     if (stDenied) return stDenied;
     var admin = await db.admin.findFirst();
     if (!admin) {
+      /* (وN15) أول تشغيل: من البيئة بس — من غير ADMIN_EMAIL/ADMIN_PASSWORD مفيش حساب */
+      var eEmail = envAdminEmail();
+      var ePassword = envAdminPassword();
+      if (!eEmail || ePassword.length < 4) {
+        return NextResponse.json(
+          { error: "إعداد الأدمن ناقص — ضيف ADMIN_EMAIL و ADMIN_PASSWORD في متغيرات البيئة للمنصة ثم انشر من جديد" },
+          { status: 503 }
+        );
+      }
       admin = await db.admin.create({
-        data: { email: DEFAULT_EMAIL, password: bcrypt.hashSync(String(DEFAULT_PASSWORD).replace(/\s+/g, "").toLowerCase(), 10), name: DEFAULT_NAME }
+        data: { email: eEmail, password: bcrypt.hashSync(String(ePassword).replace(/\s+/g, "").toLowerCase(), 10), name: DEFAULT_NAME }
       });
     }
     var safe = { id: admin.id, email: admin.email, name: admin.name, createdAt: admin.createdAt, updatedAt: admin.updatedAt };

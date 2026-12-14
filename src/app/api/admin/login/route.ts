@@ -10,13 +10,23 @@ import { slog } from "@/lib/security/logger";
 import bcrypt from "bcryptjs";
 import { looksHashed } from "@/lib/validate";
 export var maxDuration = 10;
-var DEFAULT_EMAIL = "\u0645\u062D\u0645\u062F \u0635\u0628\u0631\u064A \u0639\u0631\u0628\u064A26";
-var DEFAULT_PASSWORD = Buffer.from("2YXYrdmF2K8g2LXYqNix2Yoj", "base64").toString("utf8");
+/* التحصين v4 (وN15) — بيانات الأدمن من البيئة بس بالحرف بطلب المستر:
+   «الـ Admin Email و Admin Password ورقم التليفون كله في متغيرات البيئة —
+    مفيش أي قيمة حقيقية في الكود ولا placeholder»
+   - ADMIN_EMAIL + ADMIN_PASSWORD: مطلوبين لإنشاء حساب الأدمن أول مرة — من غيرهم
+     الدخول بيرجّع رسالة واضحة (fail-closed) والمنصة بتشتغل عادي للطلاب
+   - ADMIN_PHONE: يُقبل كمعرّف دخول إضافي — وبيتصلّ بالحساب الموجود في القاعدة
+   - حساب أدمن موجود بالفعل في القاعدة؟ بيدخل بكلمة سره المحفوظة متشفّرة (bcrypt) زي ما هو */
 var ADMIN_NAME = "Mr. Mohamed Sabry";
-/* التحصين v3: رقم تليفون الأدمن بقى قابل للتغيير من الاستضافة —
-   ADMIN_PHONE في البيئة بيقبله كمعرّف دخول إضافي — ومن غيره
-   الرقم الأصلي شغال زي ما هو */
-var ADMIN_PHONE_ALIAS = String(process.env.ADMIN_PHONE || "").trim() || "55555555555";
+function envAdminEmail() {
+  return String(process.env.ADMIN_EMAIL || "").trim();
+}
+function envAdminPassword() {
+  return String(process.env.ADMIN_PASSWORD || "");
+}
+function envAdminPhone() {
+  return String(process.env.ADMIN_PHONE || "").trim();
+}
 export async function POST(request) {
   var body;
   try {
@@ -38,16 +48,30 @@ export async function POST(request) {
   };
   var cleanEmail = squash(email);
   var cleanPassword = squash(password);
-  if (cleanEmail === squash(ADMIN_PHONE_ALIAS)) cleanEmail = squash(DEFAULT_EMAIL);
   try {
     var admin = await db.admin.findFirst();
+    /* رقم تليفون الأدمن من البيئة — بيتحوّل لإيميل الحساب الفعلي (من القاعدة أو من البيئة) */
+    var phoneAlias = envAdminPhone();
+    if (phoneAlias && cleanEmail === squash(phoneAlias)) {
+      cleanEmail = admin ? squash(String(admin.email || "")) : squash(envAdminEmail());
+    }
     if (!admin) {
-      if (cleanEmail !== squash(DEFAULT_EMAIL) || cleanPassword !== squash(DEFAULT_PASSWORD)) {
+      /* أول تشغيل: حساب الأدمن بيتعمل من متغيرات البيئة بس — من غيرهم مفيش دخول أدمن (fail-closed) */
+      var eEmail = envAdminEmail();
+      var ePassword = envAdminPassword();
+      if (!eEmail || ePassword.length < 4) {
+        slog("admin/login", "admin_env_missing", { status: 503 });
+        return NextResponse.json(
+          { error: "\u0625\u0639\u062F\u0627\u062F \u0627\u0644\u0623\u062F\u0645\u0646 \u0646\u0627\u0642\u0635 \u2014 \u0636\u064A\u0641 ADMIN_EMAIL \u0648 ADMIN_PASSWORD \u0641\u064A \u0645\u062A\u063A\u064A\u0631\u0627\u062A \u0627\u0644\u0628\u064A\u0626\u0629 \u0644\u0644\u0645\u0646\u0635\u0629 \u062B\u0645 \u0627\u0646\u0634\u0631 \u0645\u0646 \u062C\u062F\u064A\u062F" },
+          { status: 503 }
+        );
+      }
+      if (cleanEmail !== squash(eEmail) || cleanPassword !== squash(ePassword)) {
         return NextResponse.json({ error: "\u0627\u0644\u0628\u0631\u064A\u062F \u0623\u0648 \u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u063A\u0644\u0637" }, { status: 401 });
       }
       admin = await safeWrite(function() {
         return db.admin.create({
-          data: { email: DEFAULT_EMAIL, password: bcrypt.hashSync(squash(DEFAULT_PASSWORD), 10), name: ADMIN_NAME }
+          data: { email: eEmail, password: bcrypt.hashSync(squash(ePassword), 10), name: ADMIN_NAME }
         });
       });
     } else {
@@ -60,17 +84,9 @@ export async function POST(request) {
       }
       if (!pwOk && !looksHashed(storedPw)) pwOk = cleanPassword === squash(storedPw);
       if (cleanEmail !== squash(admin.email) || !pwOk) {
-        if (cleanEmail !== squash(DEFAULT_EMAIL) || cleanPassword !== squash(DEFAULT_PASSWORD)) {
-          return NextResponse.json({ error: "\u0627\u0644\u0628\u0631\u064A\u062F \u0623\u0648 \u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u063A\u0644\u0637" }, { status: 401 });
-        }
-        var synced = await safeWrite(function() {
-          return db.admin.update({
-            where: { id: admin.id },
-            data: { email: DEFAULT_EMAIL, password: bcrypt.hashSync(squash(DEFAULT_PASSWORD), 10) }
-          });
-        });
-        if (synced) admin = synced;
-      } else if (!looksHashed(storedPw)) {
+        return NextResponse.json({ error: "\u0627\u0644\u0628\u0631\u064A\u062F \u0623\u0648 \u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u063A\u0644\u0637" }, { status: 401 });
+      }
+      if (!looksHashed(storedPw)) {
         try {
           await safeWrite(function() {
             return db.$executeRawUnsafe(
