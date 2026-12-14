@@ -9,7 +9,9 @@ import { rateLimitRequest, clientIp } from "@/lib/rate-limit";
    القيمة الأصلية بتشتغل زي ما هي. بعد نجاح البوابة العميل بيكمل
    الخطوة التانية /api/admin/login زي ما هو. */
 
-var GATE_PHONE = String(process.env.ADMIN_PHONE || "").trim() || "55555555555";
+/* (وN15) بوابة المشرفين fail-closed: رقم الأدمن من البيئة بس —
+   من غير ADMIN_PHONE البوابة بترجّع رسالة واضحة وما بتفتحش */
+var GATE_PHONE = String(process.env.ADMIN_PHONE || "").trim();
 
 function squash(v) {
   return String(v || "").replace(/\s+/g, "").toLowerCase();
@@ -32,6 +34,12 @@ export async function POST(request) {
     var phone = String(body.phone || "");
     if (!phone) {
       return NextResponse.json({ ok: false, error: "الرقم مطلوب" }, { status: 400 });
+    }
+    if (!GATE_PHONE) {
+      return NextResponse.json(
+        { ok: false, error: "إعداد الأدمن ناقص — ضيف ADMIN_PHONE في متغيرات البيئة للمنصة ثم انشر من جديد" },
+        { status: 503 }
+      );
     }
     var ok = squash(phone) === squash(GATE_PHONE);
     if (!ok) {
