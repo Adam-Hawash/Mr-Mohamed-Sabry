@@ -1,7 +1,8 @@
 // @ts-nocheck
 import { NextResponse, after } from "next/server";
 import { db } from "@/lib/db";
-import { requireAdmin, requireStudent } from "@/lib/security/session";
+import { requireAdmin } from "@/lib/security/session";
+import { isOwnedStudent } from "@/lib/ownership";
 import { gradeImageAnswer, gradeTextAnswer, extractImageMediaIds } from "@/lib/ai-image-grader";
 import { gradesLookPending, questionsHaveWriting } from "@/lib/regrade-core";
 import { finishPendingForExamResult } from "@/lib/finish-pending";
@@ -11,13 +12,23 @@ export async function GET(request) {
   const { searchParams } = new URL(request.url);
   const examId = searchParams.get("examId");
   const studentId = searchParams.get("studentId");
-  if (examId) {
-    var exAdmDenied = await requireAdmin(request);
-    if (exAdmDenied) return exAdmDenied;
+  /* التحصين v3 (الملكية): نتايج الطالب بيانات خاصة — مفيش قراءة بأي
+     studentId من غير هوية مؤكدة (رقم مطابق أو جلسة طالب/أدمن) */
+  if (studentId) {
+    var ownedExamRes = false;
+    try {
+      ownedExamRes = await isOwnedStudent(request, studentId, searchParams.get("phone") || "");
+    } catch (eOwn) {
+      ownedExamRes = false;
+    }
+    if (!ownedExamRes) {
+      return NextResponse.json(
+        { error: "غير مصرح — تأكد إنك بتفتح بياناتك بنفسك" },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
   }
   if (studentId && !examId) {
-    var exSelfDenied = await requireStudent(request, studentId);
-    if (exSelfDenied) return exSelfDenied;
     try {
       try {
         await db.$executeRawUnsafe('ALTER TABLE ExamResult ADD COLUMN writingGrades TEXT DEFAULT ""');
@@ -173,6 +184,9 @@ export async function GET(request) {
   if (!examId) {
     return NextResponse.json({ error: "examId required" }, { status: 400 });
   }
+  /* مراجعة نتايج كل الطلاب في الامتحان — للأدمن بس بجلسة موقعة */
+  var exAdmDenied = await requireAdmin(request);
+  if (exAdmDenied) return exAdmDenied;
   try {
     let lookupAnswer = function(studentAns2, origIdx) {
       try {

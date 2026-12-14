@@ -44,7 +44,8 @@ function ComplaintsLink() {
       قسم الشكاوي
     </Link>;
 }
-var ADMIN_PHONE = "55555555555";
+/* التحصين v3: بيانات بوابة المشرفين مش في المتصفح — الفحص على السيرفر
+   عبر /api/admin/gate (العميل بيبعت الرقم وبياخد ok/401) */
 function DeviceWarningBanner({ mode }) {
   return <div className="mb-5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 flex items-start gap-2.5" role="alert">
       <AlertTriangle className="h-4.5 w-4.5 text-amber-500 shrink-0 mt-0.5" />
@@ -151,13 +152,14 @@ export function LoginView() {
     var squashPw = function(v) {
       return String(v || "").replace(/\s+/g, "");
     };
-    if (studentPhone.trim() === ADMIN_PHONE) {
+    if (studentPhone.trim() && squashPw(studentPassword)) {
+      /* الفحص بقى سيرفري — الرقم الخاص مش مكتوب في كود المتصفح */
       setStudentLoading(true);
       try {
-        var gateRes = await fetch("/api/admin/login", {
+        var gateRes = await fetch("/api/admin/gate", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: studentPhone.trim(), password: studentPassword })
+          body: JSON.stringify({ phone: studentPhone.trim() })
         });
         if (gateRes.ok) {
           toast.success("\u062C\u0627\u0631\u064A \u062A\u062D\u0648\u064A\u0644\u0643 \u0625\u0644\u0649 \u0644\u0648\u062D\u0629 \u062A\u062D\u0643\u0645 \u0627\u0644\u0645\u0634\u0631\u0641...");
@@ -178,7 +180,14 @@ export function LoginView() {
       var loginTimeout = setTimeout(function() {
         loginController.abort();
       }, 25e3);
-      var res = await fetch("/api/students?phone=" + encodeURIComponent(studentPhone.trim()) + "&password=" + encodeURIComponent(normPasswordInput(studentPassword)) + "&deviceId=" + encodeURIComponent(getDeviceId()) + "&deviceIds=" + encodeURIComponent(JSON.stringify(getDeviceCandidates())) + "&deviceTraits=" + encodeURIComponent(JSON.stringify(getDeviceTraits())) + "&deviceType=" + encodeURIComponent(getDeviceType()), { signal: loginController.signal, cache: "no-store" });
+      /* التحصين v3: الدخول بقى POST — كلمة السر في الـ body مش في الرابط */
+      var res = await fetch("/api/students/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: loginController.signal,
+        cache: "no-store",
+        body: JSON.stringify({ phone: studentPhone.trim(), password: normPasswordInput(studentPassword), deviceId: getDeviceId(), deviceIds: getDeviceCandidates(), deviceTraits: JSON.stringify(getDeviceTraits()), deviceType: getDeviceType() })
+      });
       clearTimeout(loginTimeout);
       var data = await res.json();
       if (res.status === 403 && data.deviceBlocked) {

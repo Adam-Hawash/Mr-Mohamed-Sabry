@@ -452,7 +452,10 @@ export async function POST(request) {
       if (autoCfg && String(autoCfg.value).trim() === "0") autoApprove = false;
     } catch (e) {
     }
-    var status = body.status || (autoApprove ? "approved" : "pending");
+    /* التحصين v3 (mass-assignment): الحالة بتتقرر من إعدادات المنصة على
+       السيرفر بس — أي status مجايي من العميل بيتاهمل تمامًا، عشان
+       مفيش حد يقدر يعمل حساب معتمد من عنده */
+    var status = autoApprove ? "approved" : "pending";
     var parentName = body.parentName || body.fatherName || "";
     var parentPhone = body.parentPhone || body.motherPhone || "";
     var password = body.password || "";
@@ -506,7 +509,9 @@ export async function POST(request) {
           status,
           parentName,
           parentPhone,
-          password,
+          /* التحصين v3: كلمة السر بتتخزن متشفرة (bcrypt) من أول تسجيل —
+             مش نص صريح مستنى أول دخول */
+          password: hashPassword(password),
           deviceId,
           deviceFp,
           deviceTraits,

@@ -2,7 +2,7 @@
 import { NextResponse, after } from "next/server";
 import { db } from "@/lib/db";
 import { finishPendingForHomeworkResult, verdictNeedsWork } from "@/lib/finish-pending";
-import { hasAdminSession, hasStudentSession } from "@/lib/security/session";
+import { isOwnedStudent } from "@/lib/ownership";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 export async function GET(request, ctx) {
@@ -28,18 +28,26 @@ export async function GET(request, ctx) {
         rows = [];
       }
     }
-    if (rows && rows.length) {
-      var owner = String(rows[0].studentId || "");
-      var ownOk = owner ? await hasStudentSession(request, owner) : false;
-      var admOk = ownOk ? false : await hasAdminSession(request);
-      if (!ownOk && !admOk) {
-        return NextResponse.json({ ok: false, error: "\u0627\u0646\u062A\u0647\u062A \u0627\u0644\u062C\u0644\u0633\u0629 \u2014 \u0633\u062C\u0651\u0644 \u062F\u062E\u0648\u0644\u0643 \u0645\u0646 \u062C\u062F\u064A\u062F", code: "session" }, { status: 401 });
-      }
-    }
     if (!rows || rows.length === 0) {
       return NextResponse.json({ ok: false, error: "not found" }, { status: 404 });
     }
     var row = rows[0];
+    /* التحصين v3 (الملكية): نتيجة واجب بالـ resultId — بتتفتح بس لصاحبها
+       (رقم مطابق أو جلسة طالب) أو للأدمن — حتى لو حد عرف الـ resultId
+       مش هيشوف حاجة */
+    var ownedHwId = false;
+    try {
+      var urlHw = new URL(request.url);
+      ownedHwId = await isOwnedStudent(request, row.studentId, urlHw.searchParams.get("phone") || "");
+    } catch (eO) {
+      ownedHwId = false;
+    }
+    if (!ownedHwId) {
+      return NextResponse.json(
+        { ok: false, error: "غير مصرح — تأكد إنك بتفتح بياناتك بنفسك" },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
     var writingAnswers = [];
     try {
       if (row.writingResults) {
@@ -75,7 +83,7 @@ export async function GET(request, ctx) {
         writingGraded: gradingDone,
         hasWritingQuestions: writingAnswers.length > 0
       }
-    });
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("Homework result poll error:", error);
     return NextResponse.json({ ok: false, error: "error" }, { status: 500 });

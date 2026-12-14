@@ -4,10 +4,19 @@ import { db, safeWrite } from "@/lib/db";
 import { enforceAuthRate } from "@/lib/security/rate-limit";
 import { signSession, sessionCookieHeader } from "@/lib/security/session";
 import { slog } from "@/lib/security/logger";
+/* التحصين v3: الاستيرادات الناقصة — الكود كان بيستخدم bcrypt و looksHashed
+   من غير استيراد (كان هيضرب ReferenceError وقت التشغيل وأي دخول أدمن
+   هيرجّع 500) */
+import bcrypt from "bcryptjs";
+import { looksHashed } from "@/lib/validate";
 export var maxDuration = 10;
 var DEFAULT_EMAIL = "\u0645\u062D\u0645\u062F \u0635\u0628\u0631\u064A \u0639\u0631\u0628\u064A26";
 var DEFAULT_PASSWORD = Buffer.from("2YXYrdmF2K8g2LXYqNix2Yoj", "base64").toString("utf8");
 var ADMIN_NAME = "Mr. Mohamed Sabry";
+/* التحصين v3: رقم تليفون الأدمن بقى قابل للتغيير من الاستضافة —
+   ADMIN_PHONE في البيئة بيقبله كمعرّف دخول إضافي — ومن غيره
+   الرقم الأصلي شغال زي ما هو */
+var ADMIN_PHONE_ALIAS = String(process.env.ADMIN_PHONE || "").trim() || "55555555555";
 export async function POST(request) {
   var body;
   try {
@@ -29,7 +38,7 @@ export async function POST(request) {
   };
   var cleanEmail = squash(email);
   var cleanPassword = squash(password);
-  if (cleanEmail === "55555555555") cleanEmail = squash(DEFAULT_EMAIL);
+  if (cleanEmail === squash(ADMIN_PHONE_ALIAS)) cleanEmail = squash(DEFAULT_EMAIL);
   try {
     var admin = await db.admin.findFirst();
     if (!admin) {

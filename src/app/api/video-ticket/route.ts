@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import crypto from "crypto";
 import { db } from "@/lib/db";
-import { requireAdmin, requireStudent } from "@/lib/security/session";
+import { requireAdmin } from "@/lib/security/session";
 import { enforceRate } from "@/lib/security/rate-limit";
 import { computePlayback, isAdmin, ensurePlayTicketTable, checkSequentialUnlock } from "@/lib/video-guard";
+import { isOwnedStudent } from "@/lib/ownership";
 export const dynamic = "force-dynamic";
 const TICKET_TTL_MS = 120 * 1e3;
 async function createTicketSafe(videoId, studentId) {
@@ -36,10 +37,20 @@ export async function GET(request) {
     if (!galleryId && adminId) {
       var vtAdmDenied = await requireAdmin(request, adminId);
       if (vtAdmDenied) return vtAdmDenied;
-    } else if (!galleryId && studentId) {
-      var vtSelfDenied = await requireStudent(request, studentId);
-      if (vtSelfDenied) return vtSelfDenied;
-    } else if (!galleryId && !studentId && !adminId) {
+    }
+    /* التحصين v3 (الملكية): التذكرة بترتبط بطالب معين — مين بياخد تذكرة
+       باسم studentId؟ صاحب الرقم المطابق/الجلسة بس أو الأدمن. كده مفيش
+       حد يقدر يشوف فيديو مدفوع باسم طالب تاني حتى لو عرف الـ studentId بتاعه */
+    if (!galleryId && studentId && !adminId) {
+      var ownedTicket = false;
+      try {
+        ownedTicket = await isOwnedStudent(request, studentId, searchParams.get("phone") || "");
+      } catch (eO) {
+        ownedTicket = false;
+      }
+      if (!ownedTicket) {
+        return NextResponse.json({ error: "غير مصرح — تأكد إنك بتفتح بياناتك بنفسك" }, { status: 403 });
+      }
     }
     if (galleryId) {
       try {

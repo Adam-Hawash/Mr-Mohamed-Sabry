@@ -1,7 +1,8 @@
 // @ts-nocheck
 import { NextResponse, after } from "next/server";
 import { db, withRetry } from "@/lib/db";
-import { requireAdmin, requireStudent } from "@/lib/security/session";
+import { requireAdmin } from "@/lib/security/session";
+import { isOwnedStudent } from "@/lib/ownership";
 import { gradesLookPending, questionsHaveWriting } from "@/lib/regrade-core";
 import { finishPendingForHomeworkResult, verdictNeedsWork } from "@/lib/finish-pending";
 import { normalizeCorrectKey } from "@/lib/correct-key";
@@ -37,13 +38,27 @@ export async function GET(request) {
     var url = new URL(request.url);
     var studentId = url.searchParams.get("studentId");
     var homeworkId = url.searchParams.get("homeworkId");
-    if (homeworkId) {
-      var hwAdmDenied = await requireAdmin(request);
-      if (hwAdmDenied) return hwAdmDenied;
-    }
+    /* التحصين v3 (الملكية): نتايج الواجبات بيانات خاصة — أي قراءة
+       بـ studentId لازم هوية مؤكدة (رقم مطابق أو جلسة طالب/أدمن) */
     if (studentId) {
-      var hwSelfDenied = await requireStudent(request, studentId);
-      if (hwSelfDenied) return hwSelfDenied;
+      var ownedHwRes = false;
+      try {
+        ownedHwRes = await isOwnedStudent(request, studentId, url.searchParams.get("phone") || "");
+      } catch (eOwn) {
+        ownedHwRes = false;
+      }
+      if (!ownedHwRes) {
+        return NextResponse.json(
+          { error: "غير مصرح — تأكد إنك بتفتح بياناتك بنفسك" },
+          { status: 403, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+    }
+    if (homeworkId) {
+      if (!studentId) {
+        var hwAdmDenied = await requireAdmin(request);
+        if (hwAdmDenied) return hwAdmDenied;
+      }
     }
     if (homeworkId) {
       try {
