@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { db, safeWrite } from "@/lib/db";
 import { requireAdmin, hasAdminSession } from "@/lib/security/session";
+import { rateLimitRequest, clientIp } from "@/lib/rate-limit";
 var DEFAULTS = {
   // === Navbar ===
   /* (ز34) البراند الموحد: منصة الأوائل — اسم المستر فضل في السبتايتل */
@@ -167,12 +168,31 @@ export async function PUT(request) {
   try {
     var cfgDenied = await requireAdmin(request);
     if (cfgDenied) return cfgDenied;
+    /* التحصين v2: تعديل إعدادات المنصة — 10 طلبات كتابة/دقيقة + حقول مقيدة */
+    var cfgBlocked = rateLimitRequest(request, {
+      key: "config-put:ip:" + clientIp(request),
+      limit: 10,
+      message: "طلبات كتابة كتيرة أوي — استنى دقيقة"
+    });
+    if (cfgBlocked) return cfgBlocked;
     var body = await request.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "طلب غير صالح" }, { status: 400 });
+    }
     var keys = Object.keys(body);
+    if (keys.length > 80) {
+      return NextResponse.json({ error: "طلب كبير أوي" }, { status: 400 });
+    }
     var upserts = [];
     for (var i = 0; i < keys.length; i++) {
       var key = keys[i];
       var value = body[key];
+      if (String(key).length > 120) {
+        return NextResponse.json({ error: "مفتاح غير صالح" }, { status: 400 });
+      }
+      if (String(value).length > 400000) {
+        return NextResponse.json({ error: "قيمة كبيرة أوي" }, { status: 400 });
+      }
       if (key === "error" || key === "defaults" || key === "grades_data" || key === "schedule_data" || key === "favicon_reset_v1") continue;
       upserts.push(
         db.siteConfig.upsert({

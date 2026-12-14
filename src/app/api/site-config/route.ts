@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { requireAdmin } from "@/lib/security/session";
 import { slog } from "@/lib/security/logger";
+import { rateLimitRequest, clientIp } from "@/lib/rate-limit";
 var PUBLIC_KEYS = [
   "grades_data",
   "schedule_data",
@@ -30,6 +31,9 @@ export async function GET() {
   }
 }
 export async function PUT(request) {
+  /* التحصين v2: كتابة إعدادات الحماية — 10/دقيقة (الصلاحية موجودة قبل كده) */
+  var scBlocked = rateLimitRequest(request, { key: "site-config-w:ip:" + clientIp(request), limit: 10, message: "طلبات كتابة كتيرة أوي — استنى دقيقة" });
+  if (scBlocked) return scBlocked;
   var denied = await requireAdmin(request);
   if (denied) return denied;
   try {
@@ -52,6 +56,8 @@ export async function PUT(request) {
   }
 }
 export async function POST(request) {
+  var scBlocked2 = rateLimitRequest(request, { key: "site-config-w:ip:" + clientIp(request), limit: 10, message: "طلبات كتابة كتيرة أوي — استنى دقيقة" });
+  if (scBlocked2) return scBlocked2;
   var denied = await requireAdmin(request);
   if (denied) return denied;
   try {

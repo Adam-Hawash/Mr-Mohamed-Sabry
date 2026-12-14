@@ -3,6 +3,7 @@ import { db, safeWrite } from "@/lib/db";
 import { ensureParentStudentTable, linkParentStudent } from "@/lib/parent-students";
 import { enforceRate } from "@/lib/security/rate-limit";
 import { signSession, sessionCookieHeader } from "@/lib/security/session";
+import { passwordMatches, hashPassword } from "@/lib/student-auth";
 var parentDdlDone = null;
 function ensureParentTable() {
   if (!parentDdlDone) {
@@ -126,7 +127,7 @@ export async function POST(request) {
       for (var i = 0; i < cands.length; i++) {
         var c = cands[i];
         if (!nameHit(c)) continue;
-        if (!password || normPwd(c.password) !== normPwd(password)) {
+        if (!password || !passwordMatches(c.password, password)) {
           nameHitButWrongPwd2 = true;
           continue;
         }
@@ -209,7 +210,8 @@ export async function POST(request) {
       return storedName === typedName || typedName.length >= 4 && storedName.indexOf(typedName) !== -1;
     };
     var pwdMatch = function(s) {
-      return !!studentPassword && normPwd(s.password) === normPwd(studentPassword);
+      /* التحصين v2: مقارنة bcrypt-aware — لو المخزّن نص عادي بيتقارن مطبّع */
+      return !!studentPassword && passwordMatches(s.password, studentPassword);
     };
     var student = null;
     var nameHitButWrongPwd = false;
@@ -302,7 +304,8 @@ export async function POST(request) {
           data: {
             name: parentNameDefault,
             phone: parentPhoneNorm,
-            password: parentPassword,
+            /* التحصين v2: باسورد ولي الأمر بيتخزن بكريبت مش نص عادي */
+            password: hashPassword(parentPassword),
             studentId: student.id
           }
         });

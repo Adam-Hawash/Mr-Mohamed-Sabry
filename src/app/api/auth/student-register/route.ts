@@ -3,6 +3,7 @@ import { storeGrade } from "@/lib/grade-names";
 import { db } from "@/lib/db";
 import { studentRegisterSchema, parseWith, readJson } from "@/lib/security/validate";
 import { enforceRate } from "@/lib/security/rate-limit";
+import { hashPassword } from "@/lib/student-auth";
 export const dynamic = "force-dynamic";
 export async function POST(req) {
   try {
@@ -35,7 +36,8 @@ export async function POST(req) {
       data: {
         name: String(name).trim(),
         phone: cleanPhone,
-        password: String(password),
+        /* التحصين v2: الباسورد بيتخزن بكريبت — مش نص عادي */
+        password: hashPassword(password),
         /* (S-4a — توحيد الصفوف) الكتابة دايمًا بالاسم المعتمد الكامل */
         grade: storeGrade(grade || "\u062A\u0627\u0644\u062A\u0629 \u0625\u0639\u062F\u0627\u062F\u064A"),
         parentName: parentName ? String(parentName).trim() : "",

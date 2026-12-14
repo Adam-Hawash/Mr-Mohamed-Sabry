@@ -5,6 +5,8 @@ import { gradeWhere, storeGrade } from "@/lib/grade-names";
 import { enforceAuthRate, enforceRate } from "@/lib/security/rate-limit";
 import { signSession, sessionCookieHeader, requireAdmin } from "@/lib/security/session";
 import { slog } from "@/lib/security/logger";
+import { rateLimitRequest, clientIp } from "@/lib/rate-limit";
+import { passwordMatches, hashPassword, looksHashed } from "@/lib/student-auth";
 var schemaReady = null;
 function ensureStudentSchema() {
   if (!schemaReady) {
@@ -148,6 +150,14 @@ export async function GET(request) {
     var page = parseInt(searchParams.get("page") || "1");
     var pageSize = parseInt(searchParams.get("pageSize") || "20");
     if (phone) {
+      /* التحصين v2: تسجيل دخول الطالب = راوت حساس — 10 محاولات/دقيقة
+         لكل IP ولكل رقم، والمحاولة 11 بترجّع 429 من غير ما تلمس الداتا */
+      var loginBlocked = rateLimitRequest(request, {
+        key: "stu-login:ip:" + clientIp(request),
+        limit: 10,
+        message: "محاولات دخول كتير أوي — استنى دقيقة وجرّب تاني"
+      });
+      if (loginBlocked) return loginBlocked;
       var password = searchParams.get("password") || "";
       var loginLimited = await enforceAuthRate(request, "student-login", phone);
       if (loginLimited) return loginLimited;
@@ -212,20 +222,28 @@ export async function GET(request) {
           }
         }
         if (!student) {
-          return NextResponse.json({ students: [], total: 0, page: 1, pageSize: 1, totalPages: 0, reason: "not_found" }, { headers: noStore });
+          /* التحصين v2: الرد بقى 403 Forbidden — مفيش أي بيانات،
+             ومن غير حقل error عشان بوابة ولي الأمر في الواجهة تشتغل زي ما هي */
+          return NextResponse.json({ students: [], total: 0, page: 1, pageSize: 1, totalPages: 0, reason: "not_found" }, { status: 403, headers: noStore });
         }
-        var normPwd = function(v) {
-          var t = String(v || "");
-          t = t.replace(/[٠-٩]/g, function(d) {
-            return String("\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669".indexOf(d));
-          });
-          t = t.replace(/[۰-۹]/g, function(d) {
-            return String("\u06F0\u06F1\u06F2\u06F3\u06F4\u06F5\u06F6\u06F7\u06F8\u06F9".indexOf(d));
-          });
-          return t.replace(/\s+/g, "").trim().toLowerCase();
-        };
-        if (!password || normPwd(student.password) !== normPwd(password)) {
-          return NextResponse.json({ students: [], total: 0, page: 1, pageSize: 1, totalPages: 0, reason: "wrong_password" }, { headers: noStore });
+        var loginBlockedAcc = rateLimitRequest(request, {
+          key: "stu-login:acc:" + normLoginPhone(phone),
+          limit: 10,
+          message: "محاولات دخول كتير أوي على الرقم ده — استنى دقيقة وجرّب تاني"
+        });
+        if (loginBlockedAcc) return loginBlockedAcc;
+        /* التحصين v2: مقارنة bcrypt-aware — لو المخزّن نص عادي بيتقارن
+           مطبّع وبيترقّى لبكريبت فورًا بعد أول دخول ناجح */
+        var storedPw = String(student.password || "");
+        var pwOk = passwordMatches(storedPw, password);
+        if (!password || !pwOk) {
+          return NextResponse.json({ students: [], total: 0, page: 1, pageSize: 1, totalPages: 0, reason: "wrong_password" }, { status: 403, headers: noStore });
+        }
+        try {
+          if (!looksHashed(storedPw)) {
+            await db.student.update({ where: { id: student.id }, data: { password: hashPassword(password) } });
+          }
+        } catch (ePwUp) {
         }
         var st = student.status;
         if (st === "rejected" || st === "refused") {

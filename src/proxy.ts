@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { GATE_HEADER, GATE_TOKEN } from "@/lib/gate";
-var HSTS = "max-age=31536000";
 var ADMIN_COOKIE = "mg_sess_admin";
 function hasAdmin(request) {
   try {
@@ -9,8 +8,20 @@ function hasAdmin(request) {
     return false;
   }
 }
+/* التحصين v2: نفس هيدرات الأمان على أي رد من الـ proxy
+   — من غير استثناء، حتى الردود 403 نفسها */
+function secure(res) {
+  res.headers.set("Cache-Control", "no-store");
+  /* HSTS — المتصفح بعد أول زيارة بيفضل HTTPS إجباري سنتين */
+  res.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+  res.headers.set("X-Content-Type-Options", "nosniff");
+  res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.headers.set("X-Frame-Options", "SAMEORIGIN");
+  res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  return res;
+}
 function forbidden() {
-  return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  return secure(NextResponse.json({ error: "forbidden" }, { status: 403 }));
 }
 /* بوابة العملاء: أي نداء API من الكونسول (fetch/XHR يدوي من غير هيدر
    X-App-Gate) بيرجّع forbidden فورًا — طلب المستر الحرفي: كل حاجة
@@ -37,9 +48,7 @@ export function proxy(request) {
   var m = String(request.method || "GET");
   var gateFree = p.indexOf("/api/security/") === 0 || p.indexOf("/api/push/") === 0;
   if (!gateFree && p.indexOf("/api/") === 0 && !gateOk(request)) {
-    var fb = forbidden();
-    fb.headers.set("Cache-Control", "no-store");
-    return fb;
+    return forbidden();
   }
   var admin = hasAdmin(request);
   if (!admin) {
@@ -54,22 +63,16 @@ export function proxy(request) {
     if ((p === "/api/config" || p.indexOf("/api/site-config") === 0) && m !== "GET" && m !== "HEAD") return forbidden();
   }
   if (p === "/api" || p.indexOf("/api/") === 0) {
-    var apiRes = NextResponse.next();
-    apiRes.headers.set("Cache-Control", "no-store");
-    apiRes.headers.set("X-Content-Type-Options", "nosniff");
-    apiRes.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
-    return apiRes;
+    return secure(NextResponse.next());
   }
   if (proto && proto.indexOf("https") === -1 && proto.indexOf("http") !== -1) {
     var url = request.nextUrl.clone();
     url.protocol = "https:";
     var redirect = NextResponse.redirect(url, 308);
-    redirect.headers.set("Strict-Transport-Security", HSTS);
-    return redirect;
+    redirect.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+    return secure(redirect);
   }
-  var response = NextResponse.next();
-  response.headers.set("Strict-Transport-Security", HSTS);
-  return response;
+  return secure(NextResponse.next());
 }
 export var config = {
   matcher: ["/api/:path*", "/((?!api|_next/static|_next/image|favicon.ico|sw.js|images|files|icons|manifest).*)"]

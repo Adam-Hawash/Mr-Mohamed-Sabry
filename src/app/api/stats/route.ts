@@ -1,7 +1,18 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-export async function GET() {
+import { requireAdmin } from "@/lib/security/session";
+import { rateLimitRequest, clientIp } from "@/lib/rate-limit";
+export async function GET(request) {
   try {
+    /* التحصين v2: الإحصائيات للأدمن بس — أي حد تاني 401 من غير أي داتا */
+    var statsDenied = await requireAdmin(request);
+    if (statsDenied) return statsDenied;
+    var statsBlocked = rateLimitRequest(request, {
+      key: "stats:ip:" + clientIp(request),
+      limit: 30,
+      message: "طلبات كتيرة أوي — استنى دقيقة"
+    });
+    if (statsBlocked) return statsBlocked;
     var coreStats = await Promise.all([
       /* (2026-ز12) المرفوض اتحذف من المنصة — مش بيعد في الإجمالي */
       db.student.count({ where: { status: { notIn: ["rejected", "refused"] } } }),
