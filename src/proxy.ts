@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { GATE_HEADER, GATE_TOKEN } from "@/lib/gate";
+var CSP_UPGRADE = "upgrade-insecure-requests";
 var ADMIN_COOKIE = "mg_sess_admin";
 function hasAdmin(request) {
   try {
@@ -44,6 +45,17 @@ function gateOk(request) {
 }
 export function proxy(request) {
   var proto = String(request.headers.get("x-forwarded-proto") || "");
+  var host = String(request.headers.get("x-forwarded-host") || request.nextUrl.host || "");
+  /* (وN17) إصلاح قفل التحميل: على نشر Coolify عبر http://IP:PORT من غير
+     شهادة TLS، هيدر CSP «upgrade-insecure-requests» كان بيخلي المتصفح
+     يحمّل كل ملفات الجافاسكريبت من https ويفشل كلها = المنصة عالقة على
+     «جاري التحميل...» للأبد (= «صفحة الطالب مقفول»). الفرق بيتعمل كده:
+     - CSP upgrade بيتحط بس لما الطلب فعلًا https.
+     - إجبار https (308) بيبقى للدومينات الحقيقية بس — الوصول عبر IP
+       بيفضل شغال http زي ما هو بدل ما يتقفل بره. */
+  var hostNoPort = String(host.split(":")[0] || "");
+  var isIpHost = /^\d{1,3}(\.\d{1,3}){3}$/.test(hostNoPort) || hostNoPort === "localhost" || hostNoPort === "[::1]";
+  var isHttps = proto.indexOf("https") !== -1;
   var p = String(request.nextUrl.pathname || "");
   var m = String(request.method || "GET");
   var gateFree = p.indexOf("/api/security/") === 0 || p.indexOf("/api/push/") === 0;
@@ -66,14 +78,18 @@ export function proxy(request) {
   if (p === "/api" || p.indexOf("/api/") === 0) {
     return secure(NextResponse.next());
   }
-  if (proto && proto.indexOf("https") === -1 && proto.indexOf("http") !== -1) {
+  if (!isHttps && proto && proto.indexOf("http") !== -1 && !isIpHost) {
     var url = request.nextUrl.clone();
     url.protocol = "https:";
     var redirect = NextResponse.redirect(url, 308);
     redirect.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
     return secure(redirect);
   }
-  return secure(NextResponse.next());
+  var response = secure(NextResponse.next());
+  if (isHttps) {
+    response.headers.set("Content-Security-Policy", CSP_UPGRADE);
+  }
+  return response;
 }
 export var config = {
   matcher: ["/api/:path*", "/((?!api|_next/static|_next/image|favicon.ico|sw.js|images|files|icons|manifest).*)"]
