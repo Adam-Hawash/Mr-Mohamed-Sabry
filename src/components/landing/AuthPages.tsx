@@ -293,6 +293,8 @@ export function LoginView() {
         <div className="relative rounded-2xl p-[2px] bg-gradient-to-br from-gold-400 via-gold-600 to-gold-400">
           <Card className="rounded-2xl border-0 shadow-lg">
             <CardContent className="p-6">
+              {/* (و150 التحصين) حقول الدخول داخل فورم صحيح — تحذير كروم + autoComplete */}
+              <form noValidate autoComplete="on" onSubmit={function(e) { e.preventDefault(); }}>
               <div className="space-y-4">
                 {deviceBlockMsg && <div className="rounded-xl border-2 border-red-500 bg-red-50 dark:bg-red-950/40 p-4 text-center" role="alert">
                     <p className="text-sm font-extrabold text-red-700 dark:text-red-300 leading-relaxed" style={{ whiteSpace: "pre-line" }}>{deviceBlockMsg}</p>
@@ -308,7 +310,7 @@ export function LoginView() {
   >
                   {studentLoading ? <><Loader2 className="h-4 w-4 ml-2 animate-spin" />{T("\u0627\u0633\u062A\u0646\u0649 \u0634\u0648\u064A\u0629...", "One moment...")}</> : T("\u0627\u062F\u062E\u0644 \u0644\u062D\u0633\u0627\u0628\u0643", "Enter your account")}
                 </button>
-                <p className="text-center text-sm text-muted-foreground">{T("\u0639\u0646\u062F\u0643 \u062D\u0633\u0627\u0628\u061F", "Have an account?")} <button onClick={function() {
+                <p className="text-center text-sm text-muted-foreground">{T("\u0639\u0646\u062F\u0643 \u062D\u0633\u0627\u0628\u061F", "Have an account?")} <button type="button" onClick={function() {
     setView("auth-register");
   }} className="text-primary font-medium hover:underline cursor-pointer">{T("\u0627\u0639\u0645\u0644 \u062D\u0633\u0627\u0628 \u062C\u062F\u064A\u062F", "Create one")}</button></p>
                 {
@@ -317,6 +319,7 @@ export function LoginView() {
       لو مطابقة الطالب فشلت بيتحقق /api/parents/login تلقائيًا) */
   }
               </div>
+              </form>
             </CardContent>
           </Card>
         </div>
@@ -450,6 +453,8 @@ export function RegisterView() {
         <div className="relative rounded-2xl p-[2px] bg-gradient-to-br from-gold-400 via-gold-600 to-gold-400">
           <Card className="rounded-2xl border-0 shadow-lg">
             <CardContent className="p-5">
+              {/* (و150 التحصين) حقول التسجيل داخل فورم صحيح — تحذير كروم + autoComplete */}
+              <form noValidate autoComplete="on" onSubmit={function(e) { e.preventDefault(); }}>
               <div className="space-y-4">
                 {
     /* (2026-و37) نوع الحساب: طالب أو ولي أمر — طلب المستر */
@@ -497,11 +502,12 @@ export function RegisterView() {
                   </div>
                 </div>
                 <PhoneField value={parentPhone} onChange={setParentPhone} placeholder="رقم هاتف ولي الأمر" id="reg-parent-phone" error={errors.parentPhone} />
-                <Button className="w-full min-h-[44px] font-semibold" onClick={handleRegister} disabled={loading}>{loading ? <><Loader2 className="h-4 w-4 ml-2 animate-spin" />جاري التسجيل...</> : "\u0627\u0639\u0645\u0644 \u0627\u0644\u062D\u0633\u0627\u0628"}</Button>
-                <p className="text-center text-sm text-muted-foreground">عندك حساب؟ <button onClick={function() {
+                <Button type="button" className="w-full min-h-[44px] font-semibold" onClick={handleRegister} disabled={loading}>{loading ? <><Loader2 className="h-4 w-4 ml-2 animate-spin" />جاري التسجيل...</> : "\u0627\u0639\u0645\u0644 \u0627\u0644\u062D\u0633\u0627\u0628"}</Button>
+                <p className="text-center text-sm text-muted-foreground">عندك حساب؟ <button type="button" onClick={function() {
     setView("auth-login");
   }} className="text-primary font-medium hover:underline cursor-pointer">سجل دخولك</button></p>
               </div>
+              </form>
             </CardContent>
           </Card>
         </div>

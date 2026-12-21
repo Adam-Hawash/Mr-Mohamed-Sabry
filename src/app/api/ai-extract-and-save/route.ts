@@ -6,10 +6,19 @@ import { callGemini as callGeminiCentral, hasGeminiKey } from "@/lib/gemini";
 import { parseAIJsonRobust } from "@/lib/ai-json";
 import { cleanTextDeep } from "@/lib/math-text-n5";
 import { splitEmbeddedOptions } from "@/lib/question-split";
+import { hasAdminSession } from "@/lib/security/session";
 export const runtime = "nodejs";
 export const maxDuration = 120;
 export async function POST(request) {
   try {
+    /* (و150 التحصين) بوابة الأدمن — العملية دي إدارية: من غير جلسة أدمن حقيقية مرفوضة فورًا */
+    var _aidAdmin = false;
+    try {
+      _aidAdmin = await hasAdminSession(request);
+    } catch (_eGate) {
+      _aidAdmin = false;
+    }
+    if (!_aidAdmin) return NextResponse.json({ error: "غير مصرح — تسجيل دخول الأدمن مطلوب" }, { status: 401 });
     var formData = await request.formData();
     var file = formData.get("file");
     var fileUrl = formData.get("fileUrl") || "";

@@ -75,6 +75,39 @@ const ParentRegisterView = dynamic(() => import("@/components/parent/ParentAuthP
 const AdminDashboard = dynamic(() => import("@/components/admin/AdminDashboard").then((m) => ({ default: m.default || m.AdminDashboard })), {
   loading: () => <div className="flex items-center justify-center py-20"><div className="animate-spin h-8 w-8 border-2 border-primary border-t-transparent rounded-full" /></div>
 });
+/* (و150 التحصين) بوابة الأدمن على الكلينت — ضد استغلال كونسول Fiber/Zustand:
+   حتى لو حد لفّ الحالة بالكونسول وحط currentView = "admin-dashboard"
+   وحطّ بيانات أدمن مزوّرة في الذاكرة/localStorage، لوحة الأدمن عمرها ما
+   بتترندر غير لما السيرفر يتأكد من الكوكي الموقّع عبر /api/admin/whoami.
+   على الفشل: المفتاح القديم بيتشال من localStorage والحالة بترجع لاندنج. */
+function AdminGate() {
+  const [gateOk, setGateOk] = useState(false);
+  const [gateDone, setGateDone] = useState(false);
+  useEffect(() => {
+    var dead = false;
+    fetch("/api/admin/whoami", { cache: "no-store" }).then(function(r) {
+      if (dead) return;
+      if (r.ok) {
+        setGateOk(true);
+      } else {
+        setGateDone(true);
+        try {
+          localStorage.removeItem("mg_admin");
+          localStorage.removeItem("mg_admin_community_seen");
+        } catch (e0) {}
+        try {
+          useAppStore.getState().logout();
+        } catch (e1) {}
+      }
+    }).catch(function() {
+      if (!dead) setGateDone(true);
+    });
+    return function() { dead = true; };
+  }, []);
+  if (gateOk) return <AdminDashboard />;
+  if (gateDone) return null;
+  return <div className="flex items-center justify-center py-20" aria-busy="true"><div className="animate-spin h-8 w-8 border-2 border-primary border-t-transparent rounded-full" /></div>;
+}
 var MIN_LOADING_MS = 600;
 var MAX_LOADING_MS = 3e3;
 export default function HomePage() {
@@ -279,7 +312,7 @@ export default function HomePage() {
       {currentView === "student-pending" && <StudentPendingView />}
       {currentView === "student-portal" && <StudentPortal />}
       {currentView === "student-payment" && <StudentPaymentView />}
-      {currentView === "admin-dashboard" && <AdminDashboard />}
+      {currentView === "admin-dashboard" && <AdminGate />}
 
       {
     /* (2026-و37) شاشات ولي الأمر */

@@ -1,21 +1,16 @@
 import { NextResponse } from "next/server";
 import { makeLibsqlClient, ensureSchema } from "@/lib/ensure-schema";
 import { hasAdminSession } from "@/lib/security/session";
-import { db } from "@/lib/db";
-async function needsBootstrap() {
-  try {
-    var admins = await db.$queryRawUnsafe("SELECT COUNT(*) as c FROM Admin");
-    return !admins || !admins.length || Number(admins[0].c) === 0;
-  } catch (e) {
-    return true;
-  }
-}
 export async function GET(request) {
   try {
-    if (!await needsBootstrap()) {
-      var sbDenied = await hasAdminSession(request);
-      if (!sbDenied) return NextResponse.json({ error: "\u0627\u0644\u0645\u0646\u0635\u0629 \u0645\u064F\u0639\u062F\u0651\u0629 \u0628\u0627\u0644\u0641\u0639\u0644 \u2014 \u0627\u0644\u0625\u0639\u062F\u0627\u062F \u0644\u0644\u0623\u062F\u0645\u0646 \u0628\u0633", code: "session" }, { status: 401 });
+    /* (و150 التحصين) بوابة الأدمن — العملية دي إدارية: من غير جلسة أدمن حقيقية (كوكي موقّع) مرفوضة فورًا. كانت مفتوحة وقت البوتستراب لحد ما المستر بلّغ إن صاحبه فتح لوحة الأدمن من الكونسول */
+    var _aidAdmin = false;
+    try {
+      _aidAdmin = await hasAdminSession(request);
+    } catch (_eGate) {
+      _aidAdmin = false;
     }
+    if (!_aidAdmin) return NextResponse.json({ error: "غير مصرح — تسجيل دخول الأدمن مطلوب", code: "session" }, { status: 401 });
     var client = makeLibsqlClient();
     if (!client) return NextResponse.json({ ok: false, error: "DATABASE_URL not set" }, { status: 500 });
     var outcome = await ensureSchema(client, { force: true });
@@ -29,5 +24,17 @@ export async function GET(request) {
   }
 }
 export async function POST(request) {
-  return GET(request);
+  try {
+    /* (و150 التحصين) بوابة الأدمن — العملية دي إدارية: من غير جلسة أدمن حقيقية (كوكي موقّع) مرفوضة فورًا */
+    var _aidSetupAdmin = false;
+    try {
+      _aidSetupAdmin = await hasAdminSession(request);
+    } catch (_eGate) {
+      _aidSetupAdmin = false;
+    }
+    if (!_aidSetupAdmin) return NextResponse.json({ error: "غير مصرح — تسجيل دخول الأدمن مطلوب", code: "session" }, { status: 401 });
+    return GET(request);
+  } catch (eP) {
+    return NextResponse.json({ ok: false, error: eP && eP.message ? String(eP.message) : "setup failed" }, { status: 500 });
+  }
 }

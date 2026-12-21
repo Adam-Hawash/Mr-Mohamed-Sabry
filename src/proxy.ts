@@ -1,6 +1,18 @@
 import { NextResponse } from "next/server";
 import { GATE_HEADER, GATE_TOKEN } from "@/lib/gate";
-var CSP_UPGRADE = "upgrade-insecure-requests";
+/* (و150) سياسة المحتوى الكاملة — طلب التدقيق الأمني:
+   - default-src 'self': أي مورد مش متحدد بيكتب نفسه
+   - script-src 'self' 'unsafe-inline': سكربتات المنصة نفسها بس — الـ inline
+     ضروري لسكربتات hydration بتاع Next.js (من غيره الصفحة بيفضل بيضا)،
+     بس object/embed/base-uri/frame-ancestors مقفولين كده
+   - object-src 'none' + base-uri 'self' + form-action 'self': منع
+     الفلاش/الإيمبد الخبيث واختطاف الـ base واختطاف الفورمات
+   - frame-ancestors 'self': مفيش موقع تاني يقدر يحط المنصة في iframe (كليك جاكينج)
+   - img/media/font/connect/frame: مسموح https عشان فيديوهات المستر
+     وملفات Drive والخطوط بره، بس http Plain بيتمنع خالص
+   ملاحظة: البتاع ده بيتحط على صفحات المنصة لما الطلب https فعلاً —
+   نشر Coolify عبر http://IP:PORT بيفضل شغال من غير ما يتقفل بره */
+var CSP_STRICT = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data: https://fonts.gstatic.com https:; connect-src 'self' https: wss:; frame-src 'self' https:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests";
 var ADMIN_COOKIE = "mg_sess_admin";
 function hasAdmin(request) {
   try {
@@ -16,7 +28,7 @@ function secure(res) {
   /* HSTS — المتصفح بعد أول زيارة بيفضل HTTPS إجباري سنتين */
   res.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
   res.headers.set("X-Content-Type-Options", "nosniff");
-  res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  res.headers.set("Referrer-Policy", "no-referrer");
   res.headers.set("X-Frame-Options", "SAMEORIGIN");
   res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
   return res;
@@ -87,7 +99,7 @@ export function proxy(request) {
   }
   var response = secure(NextResponse.next());
   if (isHttps) {
-    response.headers.set("Content-Security-Policy", CSP_UPGRADE);
+    response.headers.set("Content-Security-Policy", CSP_STRICT);
   }
   return response;
 }

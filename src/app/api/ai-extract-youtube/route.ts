@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { callGemini as callGeminiCentral, hasGeminiKey } from "@/lib/gemini";
 import { parseAIJsonRobust } from "@/lib/ai-json";
+import { hasAdminSession } from "@/lib/security/session";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 function extractYouTubeId(url) {
@@ -39,6 +40,14 @@ function buildPrompt(numQuestions, grade, type) {
 }
 export async function POST(request) {
   try {
+    /* (و150 التحصين) بوابة الأدمن — العملية دي إدارية: من غير جلسة أدمن حقيقية مرفوضة فورًا */
+    var _aidAdmin = false;
+    try {
+      _aidAdmin = await hasAdminSession(request);
+    } catch (_eGate) {
+      _aidAdmin = false;
+    }
+    if (!_aidAdmin) return NextResponse.json({ error: "غير مصرح — تسجيل دخول الأدمن مطلوب" }, { status: 401 });
     var body = await request.json();
     var youtubeUrl = body.youtubeUrl || "";
     var numQuestions = parseInt(body.numQuestions) || 10;

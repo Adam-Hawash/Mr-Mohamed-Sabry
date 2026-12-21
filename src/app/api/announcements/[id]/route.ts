@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { storeGrade } from "@/lib/grade-names";
+import { hasAdminSession } from "@/lib/security/session";
 export async function GET(_request, { params }) {
   try {
     const { id } = await params;
@@ -16,6 +17,14 @@ export async function GET(_request, { params }) {
 }
 export async function PUT(request, { params }) {
   try {
+    /* (و150 التحصين) بوابة الأدمن — العملية دي إدارية: من غير جلسة أدمن حقيقية مرفوضة فورًا */
+    var _aidAdmin = false;
+    try {
+      _aidAdmin = await hasAdminSession(request);
+    } catch (_eGate) {
+      _aidAdmin = false;
+    }
+    if (!_aidAdmin) return NextResponse.json({ error: "غير مصرح — تسجيل دخول الأدمن مطلوب" }, { status: 401 });
     const { id } = await params;
     const body = await request.json();
     const { title, content, grade } = body;
@@ -40,6 +49,14 @@ export async function PUT(request, { params }) {
 }
 export async function DELETE(_request, { params }) {
   try {
+    /* (و150 التحصين) بوابة الأدمن — العملية دي إدارية: من غير جلسة أدمن حقيقية مرفوضة فورًا */
+    var _aidAdmin = false;
+    try {
+      _aidAdmin = await hasAdminSession(_request);
+    } catch (_eGate) {
+      _aidAdmin = false;
+    }
+    if (!_aidAdmin) return NextResponse.json({ error: "غير مصرح — تسجيل دخول الأدمن مطلوب" }, { status: 401 });
     const { id } = await params;
     const existing = await db.announcement.findUnique({ where: { id } });
     if (!existing) {

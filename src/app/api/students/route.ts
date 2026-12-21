@@ -6,7 +6,7 @@ import { enforceAuthRate, enforceRate } from "@/lib/security/rate-limit";
 import { signSession, sessionCookieHeader, requireAdmin } from "@/lib/security/session";
 import { slog } from "@/lib/security/logger";
 import { rateLimitRequest, clientIp } from "@/lib/rate-limit";
-import { passwordMatches, hashPassword, looksHashed } from "@/lib/student-auth";
+import { passwordMatches, storePassword } from "@/lib/student-auth";
 var schemaReady = null;
 function ensureStudentSchema() {
   if (!schemaReady) {
@@ -265,18 +265,12 @@ export async function GET(request) {
           message: "محاولات دخول كتير أوي على الرقم ده — استنى دقيقة وجرّب تاني"
         });
         if (loginBlockedAcc) return loginBlockedAcc;
-        /* التحصين v2: مقارنة bcrypt-aware — لو المخزّن نص عادي بيتقارن
-           مطبّع وبيترقّى لبكريبت فورًا بعد أول دخول ناجح */
+        /* التحصين v2: مقارنة bcrypt-aware — والترقية وقت الدخول اتشالت
+           (و150): كلمة السر بتفضل زي ما المستر شايفها في اللوحة */
         var storedPw = String(student.password || "");
         var pwOk = passwordMatches(storedPw, password);
         if (!password || !pwOk) {
           return NextResponse.json({ students: [], total: 0, page: 1, pageSize: 1, totalPages: 0, reason: "wrong_password" }, { status: 403, headers: noStore });
-        }
-        try {
-          if (!looksHashed(storedPw)) {
-            await db.student.update({ where: { id: student.id }, data: { password: hashPassword(password) } });
-          }
-        } catch (ePwUp) {
         }
         var st = student.status;
         if (st === "rejected" || st === "refused") {
@@ -559,9 +553,9 @@ export async function POST(request) {
           status,
           parentName,
           parentPhone,
-          /* التحصين v3: كلمة السر بتتخزن متشفرة (bcrypt) من أول تسجيل —
-             مش نص صريح مستنى أول دخول */
-          password: hashPassword(password),
+          /* (و150 التحصين) كلمة السر بتتخزن نص صريح منسّق — بتظهر للمستر
+             زي ما الطالب كتبها — المقارنة عند الدخول تطبيعية */
+          password: storePassword(password),
           deviceId,
           deviceFp,
           deviceTraits,

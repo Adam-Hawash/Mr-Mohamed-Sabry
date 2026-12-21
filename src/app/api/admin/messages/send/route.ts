@@ -2,6 +2,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { normalizeWaPhone } from "@/lib/parent-message";
+import { hasAdminSession } from "@/lib/security/session";
 export const dynamic = "force-dynamic";
 var KEY = "msg_channel";
 var ADMIN_PHONE_EGYPT = "201111111111";
@@ -81,6 +82,14 @@ async function readError(res) {
 }
 export async function POST(request) {
   try {
+    /* (و150 التحصين) بوابة الأدمن — العملية دي إدارية: من غير جلسة أدمن حقيقية مرفوضة فورًا */
+    var _aidAdmin = false;
+    try {
+      _aidAdmin = await hasAdminSession(request);
+    } catch (_eGate) {
+      _aidAdmin = false;
+    }
+    if (!_aidAdmin) return NextResponse.json({ ok: false, error: "غير مصرح — تسجيل دخول الأدمن مطلوب" }, { status: 401 });
     var body = await request.json();
     var message = String(body && body.message || "").trim();
     var kind = String(body && body.kind || "parent");

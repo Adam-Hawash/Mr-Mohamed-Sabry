@@ -1,12 +1,77 @@
 // @ts-nocheck
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { hasAdminSession, readSessions } from "@/lib/security/session";
+import { enforceRate } from "@/lib/security/rate-limit";
 export const runtime = "nodejs";
 export const maxDuration = 120;
 var MAX_CHUNK_BYTES = 5 * 1024 * 1024;
 var MAX_TOTAL_BYTES = 120 * 1024 * 1024;
 var MAX_CHUNKS = 150;
 var _tableReady = null;
+/* (و150 التحصين) بصمة خبيثة — HTML/SVG/تنفيذيات مرفوضة مهما ادّعى المُرسل،
+   عشان ملف الواجب/الصورة ما يبقاش وسيلة كود في المنصة */
+function looksDangerous(buf, declaredType) {
+  try {
+    var t = String(declaredType || "").toLowerCase();
+    if (t.indexOf("image/svg") !== -1 || t.indexOf("text/html") !== -1 || t.indexOf("application/xhtml") !== -1) return true;
+    if (!buf || buf.length < 4) return false;
+    var head = buf.subarray ? buf.subarray(0, 300).toString("latin1").toLowerCase() : Buffer.from(buf).subarray(0, 300).toString("latin1").toLowerCase();
+    if (head.indexOf("<svg") !== -1) return true;
+    if (head.indexOf("<!doctype html") !== -1 || head.indexOf("<html") !== -1) return true;
+    if (head.indexOf("<?php") !== -1) return true;
+    if (head.charCodeAt(0) === 0x4d && head.charCodeAt(1) === 0x5a) return true; /* MZ — PE/EXE */
+    if (head.charCodeAt(0) === 0x7f && head.charCodeAt(1) === 0x45 && head.charCodeAt(2) === 0x4c && head.charCodeAt(3) === 0x46) return true; /* ELF */
+    if (head.indexOf("#!/") === 0) return true; /* shebang script */
+  } catch (e) {
+  }
+  return false;
+}
+/* (و150 التحصين) بوابة التصريح للرفع: التصنيفات الإدارية (صور/أشكال امتحانات/
+   فيديوهات/كتب/أي حاجة تانية) = جلسة أدمن حقيقية موقّعة، وحل الواجبات
+   (homework-answers) = رقم طالب مسجل في الهيدر X-My-Phone — الرفع كان
+   مفتوح لأي حد من غير أي تسجيل دخول وده كان أهم ثغرة بلّغ عنها المستر */
+async function authorizeUpload(category, request) {
+  var cat = String(category || "general").toLowerCase();
+  if (cat === "homework-answers") {
+    /* (و150 التحصين) جلسة الطالب الموقّعة أولًا — تسجيل الدخول بيبعت كوكي موقّع */
+    try {
+      var sessions = await readSessions(request);
+      for (var i = 0; i < sessions.length; i++) {
+        if (sessions[i] && sessions[i].role === "student" && sessions[i].id) return null;
+      }
+    } catch (eS) {
+    }
+    /* الاحتياط: رقم الطالب المسجل في الهيدر X-My-Phone (عملاء قديمة) */
+    var ph = "";
+    try {
+      ph = String(request.headers.get("x-my-phone") || "").trim();
+    } catch (eH) {
+    }
+    if (!ph) {
+      return NextResponse.json({ error: "غير مصرح — تسجيل دخول الطالب مطلوب لحل الواجبات" }, { status: 403 });
+    }
+    try {
+      var st = await db.student.findFirst({ where: { phone: ph } });
+      if (!st) {
+        return NextResponse.json({ error: "غير مصرح — رقم الطالب مش مسجل في المنصة" }, { status: 403 });
+      }
+    } catch (eDb) {
+      return NextResponse.json({ error: "غير مصرح — تعذّر التحقق من هوية الطالب" }, { status: 403 });
+    }
+    return null;
+  }
+  var adminOk = false;
+  try {
+    adminOk = await hasAdminSession(request);
+  } catch (eA) {
+    adminOk = false;
+  }
+  if (!adminOk) {
+    return NextResponse.json({ error: "غير مصرح — تسجيل دخول الأدمن مطلوب" }, { status: 401 });
+  }
+  return null;
+}
 function ensureChunkTable() {
   if (!_tableReady) {
     _tableReady = (async function() {
@@ -137,6 +202,9 @@ async function tryAssemble(uploadId, fileName, category) {
 }
 export async function POST(request) {
   try {
+    /* (و150 التحصين) حد معدل على الرفع — 300 نداء/دقيقة لكل IP */
+    var _upBlocked = enforceRate(request, "upload-ip", 300, 60000);
+    if (_upBlocked) return _upBlocked;
     await ensureChunkTable();
     cleanupStale();
     var contentType = request.headers.get("content-type") || "";
@@ -151,7 +219,11 @@ export async function POST(request) {
           'SELECT "fileName", category FROM UploadChunk WHERE "uploadId" = ? LIMIT 1',
           fUp
         );
-        var fRes = await tryAssemble(fUp, String(jbody.fileName || fRows[0] && fRows[0].fileName || ""), String(jbody.category || fRows[0] && fRows[0].category || "general"));
+        var fCat = String(jbody.category || fRows[0] && fRows[0].category || "general");
+        /* (و150 التحصين) التصريح قبل الإتمام — الجلسة الموقعة أو هوية الطالب */
+        var fAuthErr = await authorizeUpload(fCat, request);
+        if (fAuthErr) return fAuthErr;
+        var fRes = await tryAssemble(fUp, String(jbody.fileName || fRows[0] && fRows[0].fileName || ""), fCat);
         if (!fRes) return NextResponse.json({ done: false, received: 0, message: "\u0627\u0644\u0623\u062C\u0632\u0627\u0621 \u0644\u0633\u0647 \u0646\u0627\u0642\u0635\u0629" });
         if (fRes.error) return NextResponse.json({ error: fRes.error }, { status: 400 });
         return NextResponse.json(fRes);
@@ -165,6 +237,10 @@ export async function POST(request) {
     var totalChunks = parseInt(String(fd.get("totalChunks") || "1"), 10);
     var fileName = String(fd.get("fileName") || file && file.name || "upload");
     var category = String(fd.get("category") || "general").substring(0, 32);
+    /* (و150 التحصين) بوابة التصريح قبل تخزين أي بايت — جلسة أدمن للتصنيفات
+       الإدارية، وهوية الطالب المسجل لحل الواجبات */
+    var _authErr = await authorizeUpload(category, request);
+    if (_authErr) return _authErr;
     if (!uploadId || !/^[\w-]{6,80}$/.test(uploadId)) {
       return NextResponse.json({ error: "uploadId \u063A\u064A\u0631 \u0635\u0627\u0644\u062D" }, { status: 400 });
     }
@@ -184,7 +260,17 @@ export async function POST(request) {
       return NextResponse.json({ error: "\u0627\u0644\u062C\u0632\u0621 \u0623\u0643\u0628\u0631 \u0645\u0646 \u0627\u0644\u062D\u062F \u0627\u0644\u0645\u0633\u0645\u0648\u062D \u2014 \u0642\u0644\u0651\u0644 \u062D\u062C\u0645 \u0627\u0644\u062C\u0632\u0621" }, { status: 400 });
     }
     var ab = await file.arrayBuffer();
-    var b64 = Buffer.from(new Uint8Array(ab)).toString("base64");
+    var u8 = new Uint8Array(ab);
+    var rawBuf = Buffer.from(u8);
+    /* (و150 التحصين) بصمة خبيثة على أول جزء — HTML/SVG/تنفيذيات مرفوضة */
+    if (chunkIndex === 0 && looksDangerous(rawBuf, String(file.type || ""))) {
+      try {
+        await db.$executeRawUnsafe('DELETE FROM UploadChunk WHERE "uploadId" = ?', uploadId);
+      } catch (eDel) {
+      }
+      return NextResponse.json({ error: "الملف مرفوض — نوع الملف ده مسموحوش لأمان المنصة" }, { status: 400 });
+    }
+    var b64 = rawBuf.toString("base64");
     await db.$executeRawUnsafe(
       'INSERT INTO UploadChunk (id, "uploadId", "chunkIndex", "totalChunks", data, "fileName", category, "createdAt") VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP) ON CONFLICT("uploadId", "chunkIndex") DO UPDATE SET data = excluded.data, "totalChunks" = excluded."totalChunks", "fileName" = excluded."fileName", category = excluded.category',
       crypto.randomUUID(),

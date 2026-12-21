@@ -1,8 +1,19 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { hasAdminSession } from "@/lib/security/session";
 export const runtime = "nodejs";
 export async function POST(request) {
   try {
+    /* (و150 التحصين) بوابة الأدمن — المسار ده كان أخطر ثغرة حجب حسابات:
+       أي حد يعرف رقم طالب كان يقدر يرفض حسابه نهائيًا بطلب واحد.
+       بقى إداري صافي: جلسة أدمن حقيقية (كوكي موقّع) أو 401 فورًا. */
+    var _aidReject = false;
+    try {
+      _aidReject = await hasAdminSession(request);
+    } catch (_eGate) {
+      _aidReject = false;
+    }
+    if (!_aidReject) return NextResponse.json({ ok: false, error: "غير مصرح — المسار ده للأدمن بس" }, { status: 401 });
     var body = {};
     try {
       body = await request.json();

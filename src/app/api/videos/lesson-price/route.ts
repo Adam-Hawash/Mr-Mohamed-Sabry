@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { hasAdminSession } from "@/lib/security/session";
 export const runtime = "nodejs";
 var _columnsHealed = false;
 async function healVideoColumns() {
@@ -24,6 +25,14 @@ async function healVideoColumns() {
 }
 export async function POST(request) {
   try {
+    /* (و150 التحصين) بوابة الأدمن — العملية دي إدارية: من غير جلسة أدمن حقيقية مرفوضة فورًا */
+    var _aidAdmin = false;
+    try {
+      _aidAdmin = await hasAdminSession(request);
+    } catch (_eGate) {
+      _aidAdmin = false;
+    }
+    if (!_aidAdmin) return NextResponse.json({ error: "غير مصرح — تسجيل دخول الأدمن مطلوب" }, { status: 401 });
     const body = await request.json();
     const groupKey = String(body.groupKey || "");
     const videoId = String(body.videoId || "");

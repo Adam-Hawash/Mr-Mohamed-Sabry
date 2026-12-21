@@ -9,7 +9,9 @@
     "deploy:cf": "CLOUDFLARE=1 opennextjs-cloudflare build && opennextjs-cloudflare deploy",
     "preview:cf": "opennextjs-cloudflare preview",
     "start": "next start",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "test:security": "playwright test security-audit.spec.ts",
+    "audit:api": "node api-security-check.js"
   },
   "dependencies": {
     "@libsql/client": "^0.8.1",
@@ -63,6 +65,7 @@
   },
   "devDependencies": {
     "@opennextjs/cloudflare": "^1.20.17",
+    "@playwright/test": "^1.49.1",
     "@types/katex": "^0.16.8",
     "@types/web-push": "^3.6.4",
     "wrangler": "^4.164.0"

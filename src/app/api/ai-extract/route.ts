@@ -5,6 +5,7 @@ import { repairCorruptMath } from "@/lib/math-text";
 import { parseAIJsonRobust } from "@/lib/ai-json";
 import { isWritingQuestion, splitEmbeddedOptions } from "@/lib/question-figures";
 import { db } from "@/lib/db";
+import { hasAdminSession } from "@/lib/security/session";
 export const runtime = "nodejs";
 export const maxDuration = 180;
 function toBase64(file) {
@@ -56,6 +57,14 @@ function parseAIJson(text) {
 }
 export async function POST(request) {
   try {
+    /* (و150 التحصين) بوابة الأدمن — العملية دي إدارية: من غير جلسة أدمن حقيقية مرفوضة فورًا */
+    var _aidAdmin = false;
+    try {
+      _aidAdmin = await hasAdminSession(request);
+    } catch (_eGate) {
+      _aidAdmin = false;
+    }
+    if (!_aidAdmin) return NextResponse.json({ error: "غير مصرح — تسجيل دخول الأدمن مطلوب" }, { status: 401 });
     var formData = await request.formData();
     var questionFile = formData.get("file") || formData.get("questionFile");
     var fileUrl = formData.get("fileUrl") || formData.get("questionUrl") || "";

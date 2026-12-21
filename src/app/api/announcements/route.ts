@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { notifyStudents } from "@/lib/notify";
 import { gradeWhere, storeGrade } from "@/lib/grade-names";
+import { hasAdminSession } from "@/lib/security/session";
 export async function GET(request) {
   try {
     const { searchParams } = new URL(request.url);
@@ -39,6 +40,14 @@ export async function GET(request) {
 }
 export async function POST(request) {
   try {
+    /* (و150 التحصين) بوابة الأدمن — العملية دي إدارية: من غير جلسة أدمن حقيقية مرفوضة فورًا */
+    var _aidAdmin = false;
+    try {
+      _aidAdmin = await hasAdminSession(request);
+    } catch (_eGate) {
+      _aidAdmin = false;
+    }
+    if (!_aidAdmin) return NextResponse.json({ error: "غير مصرح — تسجيل دخول الأدمن مطلوب" }, { status: 401 });
     const body = await request.json();
     const { title, content, grade } = body;
     if (!title || !content || !grade) {
