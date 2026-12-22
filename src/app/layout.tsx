@@ -10,6 +10,7 @@ import { DevToolsGuard } from "@/components/DevToolsGuard";
 import { SecurityBridge } from "@/components/SecurityBridge";
 import { FloatingInstallButton } from "@/components/InstallPwaButton";
 import { DeviceMessages } from "@/components/DeviceMessages";
+import { SwSelfHeal } from "@/components/SwSelfHeal";
 import { LangBoot } from "@/lib/i18n";
 import { GATE_PATCH } from "@/lib/gate";
 export const dynamic = "force-dynamic";
@@ -167,6 +168,10 @@ export default async function RootLayout({
        من الجهاز اللي بعت منه الشكوى تظهرله رسالة الأدمن بالحل */
   }
         <DeviceMessages />
+        {
+    /* (و153) الشفاء الذاتي للـ Service Worker */
+  }
+        <SwSelfHeal />
         {
     /* حماية عامة من التسجيل/التصوير + أدوات المطوّر في كل الصفحات */
   }
