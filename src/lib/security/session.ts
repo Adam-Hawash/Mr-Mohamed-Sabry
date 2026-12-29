@@ -1,7 +1,40 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
-const ROLE_TTL_DAYS = { student: 30, parent: 30, admin: 7 };
+/* (و140) الجلسة الزمنية — بالوقت مش بالجهاز بطلب المستر:
+   الأدمن 12 ساعة بالحرف (كانت 7 أيام) + عصر جلسات: أي «اطرد كل
+   الجلسات» بيزوّد العصر ويقتل كل التوكنات القديمة فورًا */
+const ROLE_TTL_DAYS = { student: 30, parent: 30, admin: 0.5 };
+export async function getAdminEpoch() {
+  try {
+    var row = await db.siteConfig.findUnique({ where: { key: "admin_session_epoch" } });
+    if (row && row.value) {
+      var n = parseInt(String(row.value), 10);
+      if (isFinite(n) && n >= 1) return n;
+    }
+    try {
+      await db.siteConfig.create({ data: { key: "admin_session_epoch", value: "1" } });
+    } catch (eC) {}
+    return 1;
+  } catch (e) {
+    return 1;
+  }
+}
+export async function bumpAdminEpoch() {
+  var cur = await getAdminEpoch();
+  var next = cur + 1;
+  try {
+    var existing = await db.siteConfig.findUnique({ where: { key: "admin_session_epoch" } });
+    if (existing) {
+      await db.siteConfig.update({ where: { key: "admin_session_epoch" }, data: { value: String(next) } });
+    } else {
+      await db.siteConfig.create({ data: { key: "admin_session_epoch", value: String(next) } });
+    }
+  } catch (e) {
+    return cur;
+  }
+  return next;
+}
 var _secret = null;
 async function getServerSecret() {
   if (_secret) return _secret;
@@ -46,9 +79,11 @@ function buildFallbackSecret() {
 }
 export async function signSession(id, role) {
   var secret = await getServerSecret();
+  var epoch = await getAdminEpoch();
   var payload = {
     id: String(id),
     role,
+    epoch,
     exp: Date.now() + ROLE_TTL_DAYS[role] * 24 * 3600 * 1e3
   };
   var body = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -70,6 +105,10 @@ export async function verifySessionToken(token) {
     if (!payload || !payload.id || !payload.exp) return null;
     if (payload.exp < Date.now()) return null;
     if (["student", "parent", "admin"].indexOf(payload.role) === -1) return null;
+    /* (و140) التوكنات القديمة (من غير عصر) بتترفض فورًا — يعني أي جلسة
+       قديمة على أي جهاز بتموت أول نشر */
+    var curEpoch = await getAdminEpoch();
+    if (payload.role === "admin" && payload.epoch !== curEpoch) return null;
     return payload;
   } catch (e) {
     return null;

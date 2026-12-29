@@ -6,7 +6,9 @@ import { enforceAuthRate, enforceRate } from "@/lib/security/rate-limit";
 import { signSession, sessionCookieHeader, requireAdmin } from "@/lib/security/session";
 import { slog } from "@/lib/security/logger";
 import { rateLimitRequest, clientIp } from "@/lib/rate-limit";
-import { passwordMatches, storePassword } from "@/lib/student-auth";
+import { passwordMatches, storePassword, hashPassword, looksHashed } from "@/lib/student-auth";
+import { checkLock, recordLoginFail, recordLoginSuccess, lockMessage } from "@/lib/login-lockout";
+import { encPw } from "@/lib/password-vault";
 var schemaReady = null;
 function ensureStudentSchema() {
   if (!schemaReady) {
@@ -255,6 +257,18 @@ export async function GET(request) {
           }
         }
         if (!student) {
+          /* (و140) قفل تصاعدي — الرقم الغلط كمان بيعدّ */
+          try {
+            var lockNF = await checkLock(phoneNorm);
+            if (lockNF.locked) {
+              return NextResponse.json({ students: [], total: 0, page: 1, pageSize: 1, totalPages: 0, reason: "wrong_password", error: lockMessage(lockNF) }, { status: 429, headers: noStore });
+            }
+            var nf = await recordLoginFail(phoneNorm);
+            if (nf.lockedNow) {
+              return NextResponse.json({ students: [], total: 0, page: 1, pageSize: 1, totalPages: 0, reason: "wrong_password", error: nf.message }, { status: 429, headers: noStore });
+            }
+          } catch (eLNF) {
+          }
           /* التحصين v2: الرد بقى 403 Forbidden — مفيش أي بيانات،
              ومن غير حقل error عشان بوابة ولي الأمر في الواجهة تشتغل زي ما هي */
           return NextResponse.json({ students: [], total: 0, page: 1, pageSize: 1, totalPages: 0, reason: "not_found" }, { status: 403, headers: noStore });
@@ -270,7 +284,31 @@ export async function GET(request) {
         var storedPw = String(student.password || "");
         var pwOk = passwordMatches(storedPw, password);
         if (!password || !pwOk) {
+          /* (و140) غلطة الكلمة بتتعدّ في القفل التصاعدي */
+          try {
+            var fAcc = await recordLoginFail(phoneNorm);
+            if (fAcc.lockedNow) {
+              return NextResponse.json({ students: [], total: 0, page: 1, pageSize: 1, totalPages: 0, reason: "wrong_password", error: fAcc.message }, { status: 429, headers: noStore });
+            }
+          } catch (eLF) {
+          }
           return NextResponse.json({ students: [], total: 0, page: 1, pageSize: 1, totalPages: 0, reason: "wrong_password" }, { status: 403, headers: noStore });
+        }
+        /* (و140) الدخول الصح بيمسح القفل + يخزن نسخة الخزنة + يرقّي للحاش */
+        try {
+          recordLoginSuccess(phoneNorm);
+        } catch (eLS) {
+        }
+        try {
+          if (!String(student.passwordEnc || "")) {
+            var vaultPlain = looksHashed(storedPw) ? storePassword(password) : storedPw;
+            var vaultEnc = await encPw(vaultPlain);
+            if (vaultEnc) {
+              await db.student.update({ where: { id: student.id }, data: { passwordEnc: vaultEnc } });
+              student.passwordEnc = vaultEnc;
+            }
+          }
+        } catch (eVault) {
         }
         var st = student.status;
         if (st === "rejected" || st === "refused") {

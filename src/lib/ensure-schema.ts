@@ -29,6 +29,9 @@ export var SCHEMA_TABLES = [
   'CREATE TABLE IF NOT EXISTS Complaint (id TEXT PRIMARY KEY, studentId TEXT DEFAULT "", studentName TEXT DEFAULT "", phone TEXT DEFAULT "", grade TEXT DEFAULT "", message TEXT NOT NULL, summary TEXT DEFAULT "", source TEXT NOT NULL DEFAULT "student", status TEXT NOT NULL DEFAULT "new", reply TEXT DEFAULT "", reviewedAt DATETIME, createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)',
   // (2026-و37) حساب ولي الأمر — مربوط بحساب ابنه بـ studentId (زي ما هو في Student.parentPhone)
   'CREATE TABLE IF NOT EXISTS Parent (id TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT "", phone TEXT NOT NULL UNIQUE, password TEXT NOT NULL DEFAULT "", studentId TEXT NOT NULL, createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)',
+  /* (و140) قفل محاولات الدخول التصاعدي — في القاعدة مش الذاكرة */
+  'CREATE TABLE IF NOT EXISTS LoginThrottle (id TEXT PRIMARY KEY, subject TEXT NOT NULL UNIQUE, failCount INTEGER NOT NULL DEFAULT 0, lockStage INTEGER NOT NULL DEFAULT 0, lockedUntilSec INTEGER NOT NULL DEFAULT 0, totalFails INTEGER NOT NULL DEFAULT 0, lastFailAtSec INTEGER NOT NULL DEFAULT 0, updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)',
+  'CREATE INDEX IF NOT EXISTS idx_lt_subject ON LoginThrottle(subject)',
   /* (2026-و79) ولي الأمر بعدة أبناء — كل الأبناء المدموجين في حساب واحد */
   "CREATE TABLE IF NOT EXISTS ParentStudent (id TEXT PRIMARY KEY, parentId TEXT NOT NULL, studentId TEXT NOT NULL, createdAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updatedAt DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(parentId, studentId))",
   // (2026-و40) الكتب والملازم — مكتبة PDF للطالب (تاب أدمن + تاب طالب)
@@ -71,6 +74,9 @@ export var SCHEMA_TABLES = [
   "CREATE INDEX IF NOT EXISTS idx_pps_parent ON ParentPushSubscription(parentId)"
 ];
 var SCHEMA_COLUMNS = [
+  /* (و140) خزنة كلمات السر — AES-256-GCM قابل للفك للأدمن فقط */
+  ["Student", "passwordEnc", "TEXT", "NOT NULL DEFAULT ''"],
+  ["Parent", "passwordEnc", "TEXT", "NOT NULL DEFAULT ''"],
   /* (2026-و66) نظام منع الغش الذكي — سجل المخالفات في نتايج الامتحان:
      cheatStrikes = عدد مرات مغادرة الامتحان (تبويب/تصغير/خروج)
      autoSubmitted = 1 لو الامتحان اتسلم تلقائيًا لتجاوز الحد المسموح

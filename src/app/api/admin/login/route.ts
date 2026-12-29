@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { db, safeWrite } from "@/lib/db";
 import { enforceAuthRate } from "@/lib/security/rate-limit";
 import { signSession, sessionCookieHeader } from "@/lib/security/session";
+import { checkLock, recordLoginFail, recordLoginSuccess, lockMessage } from "@/lib/login-lockout";
 import { slog } from "@/lib/security/logger";
 /* التحصين v3: الاستيرادات الناقصة — الكود كان بيستخدم bcrypt و looksHashed
    من غير استيراد (كان هيضرب ReferenceError وقت التشغيل وأي دخول أدمن
@@ -43,6 +44,14 @@ export async function POST(request) {
   }
   var limited = await enforceAuthRate(request, "admin-login", email);
   if (limited) return limited;
+  /* (و140) القفل التصاعدي في القاعدة — 5 غلطات = 5 دقايق ثم 20 ثم 80 */
+  try {
+    var lock = await checkLock(String(email || ""));
+    if (lock.locked) {
+      return NextResponse.json({ error: lockMessage(lock) }, { status: 429 });
+    }
+  } catch (eL) {
+  }
   var squash = function(v) {
     return String(v || "").replace(/\s+/g, "").toLowerCase();
   };
@@ -67,6 +76,7 @@ export async function POST(request) {
         );
       }
       if (cleanEmail !== squash(eEmail) || cleanPassword !== squash(ePassword)) {
+        try { recordLoginFail(cleanEmail).catch(function() {}); } catch (eF1) {}
         return NextResponse.json({ error: "\u0627\u0644\u0628\u0631\u064A\u062F \u0623\u0648 \u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u063A\u0644\u0637" }, { status: 401 });
       }
       admin = await safeWrite(function() {
@@ -84,6 +94,7 @@ export async function POST(request) {
       }
       if (!pwOk && !looksHashed(storedPw)) pwOk = cleanPassword === squash(storedPw);
       if (cleanEmail !== squash(admin.email) || !pwOk) {
+        try { recordLoginFail(cleanEmail).catch(function() {}); } catch (eF2) {}
         return NextResponse.json({ error: "\u0627\u0644\u0628\u0631\u064A\u062F \u0623\u0648 \u0643\u0644\u0645\u0629 \u0627\u0644\u0645\u0631\u0648\u0631 \u063A\u0644\u0637" }, { status: 401 });
       }
       if (!looksHashed(storedPw)) {
@@ -98,6 +109,10 @@ export async function POST(request) {
         } catch (eH) {
         }
       }
+    }
+    try {
+      recordLoginSuccess(cleanEmail);
+    } catch (eLS) {
     }
     var adminWithoutPassword = { id: admin.id, email: admin.email, name: admin.name, createdAt: admin.createdAt, updatedAt: admin.updatedAt };
     var token = await signSession(admin.id, "admin");
