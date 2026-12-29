@@ -8,7 +8,7 @@ import { slog } from "@/lib/security/logger";
 import { rateLimitRequest, clientIp } from "@/lib/rate-limit";
 import { passwordMatches, storePassword, hashPassword, looksHashed } from "@/lib/student-auth";
 import { checkLock, recordLoginFail, recordLoginSuccess, lockMessage } from "@/lib/login-lockout";
-import { encPw } from "@/lib/password-vault";
+import { encPw, adminPasswordOut } from "@/lib/password-vault";
 var schemaReady = null;
 function ensureStudentSchema() {
   if (!schemaReady) {
@@ -507,6 +507,21 @@ export async function GET(request) {
       var safe = Object.assign({}, s);
       return { ...safe, watchedVideoCount: watchMap[s.id] || 0, lastDeviceBlock: blockMap[s.id] || null };
     });
+    /* (و157) خزنة — الباسورد الصريح للوحة الأدمن بس (الراوت ده محمي بجلسة
+       الأدمن الموقعة) + مسح password/passwordEnc من الرد تمامًا عشان chip
+       النسخ يعرض النص الصريح مش الحاش */
+    for (var pvi2 = 0; pvi2 < studentsWithStats.length; pvi2++) {
+      try {
+        var pwOut2 = await adminPasswordOut(studentsWithStats[pvi2]);
+        studentsWithStats[pvi2].adminPassword = pwOut2.password;
+        studentsWithStats[pvi2].passwordIsHashed = pwOut2.passwordIsHashed;
+      } catch (eP) {
+        studentsWithStats[pvi2].adminPassword = "";
+        studentsWithStats[pvi2].passwordIsHashed = false;
+      }
+      delete studentsWithStats[pvi2].password;
+      delete studentsWithStats[pvi2].passwordEnc;
+    }
     return NextResponse.json({
       students: studentsWithStats,
       total,
